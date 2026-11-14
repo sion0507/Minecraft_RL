@@ -19,25 +19,72 @@ from .episode import emit
 from .learning import EpisodeLearner, State, Transition
 from .nanojev import NanoJevAdapter
 from .schema import CandidateSet, EpisodeConfig, Goal, ModelConfig, Observation, PPOConfig
-from .signal_diagnostics import critic_metrics, fixed_metrics, mc_returns, fixed_states, signal_gate, verdict, divergence, fit_critic
+from .signal_diagnostics import (critic_metrics, fixed_metrics, mc_returns, fixed_states, signal_gate, verdict, divergence,
+                                 fit_critic, within_goal_ev)
 from .wood_pilot import attempt, evaluate, hashes, write_json
 from .evaluation import reset_state
 from .model_input import INPUT_HASH, choice_input
 from .nanojev import REVISION, WEIGHTS_SHA256
 from .rpc import EpisodeError
+from .rule_selector import BLOCK
+
+
+STAGES=("Mine ","Approach exposed","Walk toward exposed","Walk toward remembered")
+Cell=tuple[str,float,int]
+
+
+def baseline_cell(state: State) -> Cell:
+    """#56: (sub-goal, share of the target already held, stage: what the candidates offer), as tools/exp/critic_inputs.py."""
+    goal,observation=state.goal,state.observation
+    block=BLOCK.get(goal.target,goal.target)
+    targets=[c for c in observation.observed_map if c.block==block] if goal.kind=="collect" else []
+    texts=[c.description for c in state.candidates.candidates]
+    stage=next((i for i,start in enumerate(STAGES) if any(t.startswith(start) for t in texts)),
+               2 if any(c.visible for c in targets) else 3 if targets else 4)
+    return goal.goal_id,round(min(1.,observation.inventory.get(goal.target,0)/goal.quantity),2),stage
+
+
+class ReturnTable:
+    """#56: moving-average return per cell; a cell with few samples reads its sub-goal's average, an unseen sub-goal 0."""
+    minimum=5  # as the offline table
+
+    def __init__(self, rate: float) -> None:
+        if not 0<=rate<=1:
+            raise ValueError("The table rate is the weight of the newest return: 0 to 1")
+        self.rate=rate
+        self.means: dict[Cell | str,tuple[float,int]]={}
+
+    def add(self, cell: Cell, value: float) -> None:
+        for key in (cell,cell[0]):
+            mean,count=self.means.get(key,(0.,0))
+            # A plain mean until 1/rate samples, then the newest returns weigh more: the policy that earned them changes.
+            self.means[key]=(mean+(value-mean)*max(1/(count+1),self.rate),count+1)
+
+    def value(self, cell: Cell) -> float:
+        mean,count=self.means.get(cell,(0.,0))
+        return mean if count>=self.minimum else self.means.get(cell[0],(0.,0))[0]
 
 
 class SignalLearner(EpisodeLearner):
     def __init__(self, model: NanoJevAdapter, seed: int, directory: Path, validation: list[State],
-                 config: PPOConfig | None = None, replay_epochs: int = 0) -> None:
-        super().__init__(model,config or PPOConfig(choice_lr=3e-4),seed,flush_on_finish=False,critic_warmup=8,pilot_signal=True)
+                 config: PPOConfig | None = None, replay_epochs: int = 0, table_rate: float | None = None) -> None:
+        config=config or PPOConfig(choice_lr=3e-4)
+        if table_rate is not None:
+            # #56 experiment option: the table is the baseline, so the actor learns from the first rollout and the
+            # advantage is the return to the sub-goal's end minus the table (lambda 1). The critic heads still fit
+            # those returns but nothing reads them.
+            config=config.model_copy(update={"gae_lambda":1.})
+        super().__init__(model,config,seed,flush_on_finish=False,critic_warmup=8 if table_rate is None else 0,pilot_signal=True)
+        self.table_rate=table_rate
+        self.cells: list[Cell]=[]
+        self.scored: set[int]=set()
         # exp/candidate-structure: after every actor update, fit the critic on all completed MC returns so far
         # (critic-offline diagnostic 2026-11-12: cumulative MC with more head steps raised predictive EV 0.21 -> 0.33).
         self.replay_epochs=replay_epochs
         self.directory,self.validation=directory,validation
         self.history: list[Transition]=[]
         self.fixed_reports: list[dict[str,Any]]=[]
-        self.warmup_reason: str | None=None
+        self.warmup_reason: str | None=None if table_rate is None else "table_baseline"
         with torch.no_grad():
             cast(torch.nn.Linear, cast(torch.nn.Sequential, model.critics["local"])[-1]).bias.zero_()
 
@@ -50,6 +97,16 @@ class SignalLearner(EpisodeLearner):
         if not self.rows:
             return
         offset=len(self.history)
+        if self.table_rate is not None:
+            # Only returns completed before this rollout: a decision's own outcome never enters its baseline.
+            table=ReturnTable(self.table_rate)
+            for cell,known in zip(self.cells,mc_returns(self.history)):
+                if known is not None:
+                    table.add(cell,known)
+            cells=[baseline_cell(row.state) for row in self.rows]
+            self.rows[:]=[replace(row,old_value=table.value(cell),
+                next_value=table.value(baseline_cell(row.next_state)) if row.next_state else 0.) for row,cell in zip(self.rows,cells)]
+            self.cells.extend(cells)
         # History needs MC identities and critic inputs; full maps stay in the active rollout and fixed validation only.
         self.history.extend(replace(row,next_state=None,state=replace(row.state,observation=row.state.observation.model_copy(
             update={"observed_map":[]}))) for row in self.rows)
@@ -77,6 +134,12 @@ class SignalLearner(EpisodeLearner):
         errors=[t-r.old_value for r,t in current]
         spread=statistics.pvariance([t for _,t in current]) if len(current)>1 else 0.
         metrics["predictive_ev"]=1-statistics.pvariance(errors)/spread if spread>0 else None
+        # #56: what the baseline said at selection time against the return, per row, so any stretch can be scored later.
+        # A decision is listed in the update where its return became known: its sub-goal may end a rollout later.
+        fresh=[i for i,target in enumerate(targets) if target is not None and i not in self.scored]
+        self.scored.update(fresh)
+        values=[(self.history[i].state.goal.goal_id,self.history[i].old_value,cast(float,targets[i])) for i in fresh]
+        metrics.update(within_goal_ev=within_goal_ev(values),value_rows=[list(row) for row in values])
         self.updates+=1
         if warmup and metrics["critic_ev"] is not None and metrics["critic_ev"]>=.3:
             self.warmup_reason="ev_threshold"

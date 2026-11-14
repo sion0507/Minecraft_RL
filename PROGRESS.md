@@ -1,5 +1,21 @@
 # 실행 기록
 
+## 2026-11-14 — #56 [T14D] 표 기준값 실험 옵션 구현(mock 검증만, 실제 실행 없음)
+
+사용자 지시로 별도 worktree(`../Minecraft_learning-t14d`, 브랜치 `feat/issue-56-table-baseline`, main f236558 기준)에서 구현했다. 다른 worktree에서 #54 구현·검증이 진행 중이라 실제 Minecraft·GPU·공개 NanoJev는 쓰지 않았다. 구현 선택은 `DECISIONS.md` 같은 날짜 항목이 기준이다.
+
+**구현:** 실험 실행기에 `--baseline table`·`--table-rate`를 추가했다(`src/mc_diamond/exp.py`). `SignalLearner`는 표를 쓰면 critic 대기 없이 첫 롤아웃부터 정책을 학습하고, 어드밴티지를 하위 목표 끝까지의 수익 − (하위 목표, 보유량, 상황) 칸의 이동 평균으로 계산한다(`src/mc_diamond/signal_pilot.py`의 `baseline_cell`·`ReturnTable`). 갱신 보고에 `value_rows`·`within_goal_ev`를 남기고(`signal_diagnostics.within_goal_ev`), 구간별 설명력은 `tools/exp/baseline_ev.py`로 본다. 기본 설정과 본 학습 경로는 바꾸지 않았다.
+
+**mock 검증:** 새 테스트 5개(`tests/test_signal_pilot.py`): 첫 롤아웃부터 정책 학습과 수익 − 표 값, 칸 분리(보유량·상황)·표본 적은 칸의 하위 목표 평균·롤아웃 경계 이어 붙이기, 목표 안 설명력 계산, 롤아웃을 넘겨 끝난 구간의 기록, 실험 실행기 mock 흐름(표 팔은 첫 갱신부터 정책 학습, 기본 팔은 여전히 critic 대기). 모두 CPU의 작은 모의 모델과 mock bridge다. 전체 `pytest` 333개 통과(226.80초). `mypy .` 56개 파일 통과. main의 `.venv`를 `PYTHONPATH`로 빌려 `CUDA_VISIBLE_DEVICES=""`로 실행했다(`uv sync`는 이 worktree에서 실행하지 않았다).
+
+**미실행:** 실제 Minecraft 학습·평가(T 설정 + 표 기준값 3,072결정, 30슬롯 짝 비교, 고정 상태 185개 점검), 표 기준값의 학습 중 목표 안 설명력과 오프라인 +0.26의 비교. 표가 정책 학습을 빠르게 하는지는 **미검증**이다. 비교 팔(신경망 critic + 보유량·단계 입력)은 구현하지 않았다.
+
+**발견(수정하지 않음):** `configs/exp/mock.yaml`(`fixtures/wood_pilot.json`)은 main에서도 두 번째 결정에 후보가 0개가 되어 `invalid_step`으로 끝난다. 표 옵션과 무관하게 `--selector uniform`으로도 재현된다. 새 흐름 테스트는 `pilot-signal` 테스트의 32결정 사슬 fixture를 쓴다.
+
+**다음 작업(사용자 결정):** 판정 지표·통과 문턱·학습 시드 수의 사전 등록, 기준 팔(새로 실행 / 기존 T·T2), #54와의 순서. 실행 명령 예: `python -m mc_diamond.exp --config configs/exp/stone_pick_time.yaml --train 3072 --eval-after 10 --baseline table --seed <시드> --output artifacts/exp/<이름>`, 이후 `tools/exp/queue_T2.sh`와 같은 고정 상태 점검·추가 20슬롯 평가.
+
+**상태:** 이 브랜치에 로컬 커밋했다. push·PR·merge·이슈 종료는 하지 않았고 #56은 Open이다. 보고서 PDF는 만들지 않았다.
+
 ## 2026-11-14 — T2 재실행 완료: 시간 비용 학습(T)이 다른 학습 시드에서 재현됨
 
 사용자 지시로 중단했던 T2를 처음부터 다시 실행했다(03:52–10:03, 코드 9dc7d8d, 실제 Minecraft 정지 인증·공개 NanoJev, mock 없음). 수치는 `docs/results/exp-candidate-structure.md` 14절이 기준이다.

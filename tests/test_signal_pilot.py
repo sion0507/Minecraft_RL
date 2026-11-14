@@ -331,6 +331,27 @@ def test_learning_chain_records_a_terminal_for_every_subgoal_without_resetting(
     assert sum(r["type"]=="reset" for r in output)==1
 
 
+def long_chain_config(tmp_path: Path) -> Path:
+    """The three sub-goals over 32 mock decisions: 29 of them search for stone before the last one finds it."""
+    data=chain_fixture()
+    first,craft,last=data["steps"]
+    data["steps"]=[]
+    for i in range(1,33):
+        template=first if i==1 else craft if i==2 else last
+        result=json.loads(json.dumps(template))
+        result.update(source_obs_id=f"obs-{i-1}",terminated=i==32,stop_evidence=[f"obs-{i}","macro_completed"])
+        result["observation"].update(obs_id=f"obs-{i}",active_ticks=i*20,remaining_ticks=1800-i*20)
+        if 2<i<32:
+            result["events"]=[{"kind":"stopped","source":"mock"}]
+            result["observation"]["inventory"]={"wooden_pickaxe":1}
+        data["steps"].append(result)
+    fixture=tmp_path/"chain.json"; fixture.write_text(json.dumps(data))
+    config=tmp_path/"chain.yaml"
+    config.write_text(yaml.safe_dump({"backend":"mock","fixture":str(fixture),"pilot_signal":True,
+        "goal":{"goal_id":"pilot","kind":"collect","target":"cobblestone","quantity":3},"max_decisions":3600}))
+    return config
+
+
 @pytest.mark.parametrize(("reuse_initial","fail_after_update"),[(False,False),(False,True),(True,False),(True,True)],
                          ids=["ordinary","ordinary-fault","reference","reference-fault"])
 def test_full_signal_cli_preserves_4096_decisions_32_updates_and_20_slots(
@@ -391,22 +412,7 @@ def test_full_signal_cli_preserves_4096_decisions_32_updates_and_20_slots(
                           "attempts":[{"trace":str(trace),"valid":True}],"not_run_reason":None})
         return slots
     monkeypatch.setattr(signal_pilot,"evaluate",evaluate)
-    data=chain_fixture()
-    first,craft,last=data["steps"]
-    data["steps"]=[]
-    for i in range(1,33):
-        template=first if i==1 else craft if i==2 else last
-        result=json.loads(json.dumps(template))
-        result.update(source_obs_id=f"obs-{i-1}",terminated=i==32,stop_evidence=[f"obs-{i}","macro_completed"])
-        result["observation"].update(obs_id=f"obs-{i}",active_ticks=i*20,remaining_ticks=1800-i*20)
-        if 2<i<32:
-            result["events"]=[{"kind":"stopped","source":"mock"}]
-            result["observation"]["inventory"]={"wooden_pickaxe":1}
-        data["steps"].append(result)
-    fixture=tmp_path/"chain.json"; fixture.write_text(json.dumps(data))
-    config=tmp_path/"chain.yaml"
-    config.write_text(yaml.safe_dump({"backend":"mock","fixture":str(fixture),"pilot_signal":True,
-        "goal":{"goal_id":"pilot","kind":"collect","target":"cobblestone","quantity":3},"max_decisions":3600}))
+    config=long_chain_config(tmp_path)
     monkeypatch.setattr(sys,"argv",["mc-diamond","pilot-signal","--config",str(config),"--output",str(tmp_path/"pilot")])
     original_files: dict[Path,bytes]={}
     if reuse_initial:
@@ -506,3 +512,104 @@ def test_first_divergence_reports_policy_drop_and_map_separately(tmp_path: Path)
     row=deepcopy(original); row["observation"]["observed_map"]=[{"block":"dirt","position":[1.,63.,0.]}]
     write(after,row)
     assert divergence(before,after)["cause"]=="map_difference"
+
+
+def test_table_baseline_trains_the_actor_from_the_first_rollout_on_return_minus_table(tmp_path: Path) -> None:
+    """#56: no critic wait; the advantage is the return to the sub-goal's end minus the table's earlier average."""
+    from mc_diamond.nanojev import parameter_hash
+    from mc_diamond.signal_pilot import SignalLearner
+    from test_learning import transition
+    from test_model import tiny_adapter
+    model=tiny_adapter()
+    learner=SignalLearner(model,11,tmp_path,[],table_rate=.02)
+    choice=parameter_hash(model.choice)
+    done=replace(transition(),bootstrap=False)  # reward 1, the sub-goal ends here
+    learner.rows=[done,done]
+    learner.update()
+    first=learner.update_reports[-1]
+    assert not first["warmup"] and first["actor_transitions"]==2 and parameter_hash(model.choice)!=choice
+    assert first["advantages"]==[1.,1.]  # an empty table reads 0: the first rollout is not its own baseline
+    assert first["value_rows"]==[["wood",0.,1.],["wood",0.,1.]]  # sub-goal, baseline at selection, return: for EV by stretch
+    learner.rows=[replace(done,reward=3.)]
+    learner.update()
+    assert learner.update_reports[-1]["advantages"]==pytest.approx([2.])  # 3 - the average of the two earlier returns
+    assert learner.warmup_reason=="table_baseline" and learner.update_reports[-1]["config"]["gae_lambda"]==1.
+
+
+def test_table_cells_split_by_holdings_and_stage_and_a_rollout_cut_reads_the_next_cell(tmp_path: Path) -> None:
+    from mc_diamond.signal_pilot import SignalLearner
+    from test_learning import transition
+    from test_model import tiny_adapter
+    learner=SignalLearner(tiny_adapter(),11,tmp_path,[],table_rate=.02)
+    empty=replace(transition(),bootstrap=False)  # holds none of the one log wanted: return 1
+    state=empty.state
+    held=replace(empty,reward=3.,state=replace(state,observation=state.observation.model_copy(update={"inventory":{"oak_log":1}})))
+    learner.rows=[empty]*5+[held]*5
+    learner.update()
+    cut=replace(transition(),next_state=held.state)  # reward 1, discount .5, the sub-goal goes on in the held cell
+    mining=replace(empty,reward=2.5,state=replace(state,candidates=state.candidates.model_copy(update={"candidates":[
+        c.model_copy(update={"description":"Mine 1 exposed oak_log"}) for c in state.candidates.candidates]})))
+    learner.rows=[cut,mining]
+    learner.update()
+    # cut: 1 + .5*3 - 1; a cell seen fewer than five times reads the sub-goal's average of all ten returns: 2.5 - 2
+    assert learner.update_reports[-1]["advantages"]==pytest.approx([1.5,.5])
+
+
+def test_within_goal_ev_is_zero_at_each_sub_goals_own_average_and_skips_thin_sub_goals() -> None:
+    from mc_diamond.signal_diagnostics import within_goal_ev
+    exact,average=[("a",0.,0.),("a",2.,2.)],[("b",11.,10.),("b",11.,12.)]
+    assert within_goal_ev(average,minimum=2)==0.
+    assert within_goal_ev(exact+average,minimum=2)==.5  # squared error 0+2 over spread 2+2
+    assert within_goal_ev(exact+average+[("c",0.,9.)],minimum=2)==.5 and within_goal_ev(exact+average) is None
+
+
+def test_experiment_runner_table_baseline_learns_from_the_first_mock_rollout_and_the_default_still_waits(
+        tmp_path: Path,monkeypatch: pytest.MonkeyPatch) -> None:
+    """#56 through the experiment runner: reset, candidates, selection, reward, update and summary on the mock backend."""
+    import sys
+    import torch
+    from mc_diamond import exp
+    from mc_diamond.nanojev import NanoJevAdapter
+    from test_model import tiny_adapter
+    class Tokenizer:
+        eos_token_id=1
+        pad_token_id=0
+        def encode(self,value: str,add_special_tokens: bool) -> list[int]:
+            return [ord(c)%128 for c in value]
+    monkeypatch.setattr(torch.cuda,"set_per_process_memory_fraction",lambda *_: None)  # the tiny model stays on the CPU
+    config=long_chain_config(tmp_path)
+    summaries={}
+    for name,option in (("table",["--baseline","table"]),("critic",[])):
+        model=tiny_adapter()
+        model.tokenizer=Tokenizer()
+        monkeypatch.setattr(NanoJevAdapter,"load",classmethod(lambda cls,root,model=model:model))
+        monkeypatch.setattr(sys,"argv",["exp","--config",str(config),"--output",str(tmp_path/name),
+                                        "--train","64","--rollout","16",*option])
+        assert exp.main()==0
+        summaries[name]=json.loads((tmp_path/name/"summary.json").read_text())
+    table,critic=summaries["table"],summaries["critic"]
+    assert table["error"] is None and table["training"]["warmup_reason"]=="table_baseline"
+    assert table["updates"] and not any(u["warmup"] for u in table["updates"])
+    assert table["updates"][0]["actor_transitions"]>0 and table["updates"][0]["choice_changed"]
+    assert all(u["config"]["gae_lambda"]==1. and "value_rows" in u for u in table["updates"])
+    assert critic["updates"][0]["warmup"] and critic["updates"][0]["actor_transitions"]==0
+    assert critic["updates"][0]["config"]["gae_lambda"]==.95
+
+
+def test_a_segment_left_open_by_a_rollout_is_scored_once_its_return_is_known(tmp_path: Path) -> None:
+    """#56 EV record: dropping decisions whose sub-goal ended in a later rollout would leave out the long segments."""
+    from mc_diamond.signal_pilot import SignalLearner
+    from test_learning import transition
+    from test_model import tiny_adapter
+    learner=SignalLearner(tiny_adapter(),11,tmp_path,[],table_rate=.02)
+    opened=transition()  # reward 1, discount .5, the sub-goal continues at obs-next
+    closing=replace(opened,reward=2.,bootstrap=False,next_obs_id="end",state=replace(opened.state,
+        observation=opened.state.observation.model_copy(update={"obs_id":"obs-next"}),
+        candidates=opened.state.candidates.model_copy(update={"candidates":[c.model_copy(update={"source_obs_id":"obs-next"})
+                                                                        for c in opened.state.candidates.candidates]})))
+    learner.rows=[opened]
+    learner.update()
+    assert learner.update_reports[-1]["value_rows"]==[]
+    learner.rows=[closing]
+    learner.update()
+    assert learner.update_reports[-1]["value_rows"]==[["wood",0.,2.],["wood",0.,2.]]  # 1 + .5*2, then the closing 2

@@ -86,6 +86,9 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=11015)
     parser.add_argument("--gpu-fraction", type=float, default=.75)
     parser.add_argument("--critic-replay-epochs", type=int, default=0, help="cumulative MC critic fit after each update")
+    parser.add_argument("--baseline", choices=["critic", "table"], default="critic",
+                        help="#56: table = moving-average return per (sub-goal, holdings, stage) cell, no critic wait")
+    parser.add_argument("--table-rate", type=float, default=.02, help="with --baseline table: weight of the newest return in a cell")
     parser.add_argument("--eval-offset", type=int, default=0, help="first evaluation slot (seed 15000+offset)")
     parser.add_argument("--stone-stairs", type=int, help="cap on stair choices in the stone search (default: all)")
     args = parser.parse_args()
@@ -136,7 +139,8 @@ def main() -> int:
             torch.manual_seed(args.seed)
             learner = SignalLearner(model, args.seed, args.output, [],
                                     PPOConfig(choice_lr=args.lr, entropy=args.entropy, rollout=args.rollout),
-                                    replay_epochs=args.critic_replay_epochs)
+                                    replay_epochs=args.critic_replay_epochs,
+                                    table_rate=args.table_rate if args.baseline == "table" else None)
             summary["updates"] = learner.update_reports
             collected = failures = episode = 0
             while collected < args.train and failures < 3:
