@@ -2,6 +2,7 @@
 # #56 arm TB: arm T's settings (time cost, 3,072 decisions) with the table baseline instead of the critic, on the code
 # arm T2 ran (src, configs and bridge of 9dc7d8d plus the --baseline option). Then its heads on the same fixed states
 # and the same 30 slots, as tools/exp/queue_T2.sh. $1 = training seed. One game server at a time.
+set -euo pipefail  # a failed step stops the queue: `| tail -2` used to hide the runner's exit status
 cd "$(dirname "$0")/../.." || exit 1
 export PYTHONPATH=$PWD/src PATH=/home/sion/Documents/projects/RL_projects/Minecraft_learning/.venv/bin:$PATH
 seed=$1

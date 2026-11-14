@@ -1,3 +1,19 @@
+# #56 T14D 완료, 다음은 #18 (2026-11-15)
+
+#56 실험 2(시드 11015) 재실행이 07:18 KST에 끝났다. 두 시드 모두 (가) 통과·(나) 불통과·(다) 차이 미확인이라 사전 등록 기준으로 재현됨이다. 수치와 한계는 `docs/results/issue-56.md`, 실행·검산 기록은 PROGRESS 최상단 두 절을 먼저 읽는다. 실험 원시 자료는 worktree `Minecraft_learning-t14d/artifacts/exp/`에 있고 Git에 넣지 않는다.
+
+사용자 결정(2026-11-15): 본 학습의 local은 표 기준값, full은 신경망 critic 유지(full 첫 256결정 critic-only 워밍업 유지). 승인된 다음 순서: #56 브랜치 push·PR·병합·종료 → main에서 새 브랜치로 #18 구현. #18에서 할 일: 결정을 DECISIONS·PLAN §6.1/§8.2에 기록, #18의 "local 과제별 첫 128결정 critic-only" 기준 수정, 표 코드(`signal_pilot.py`의 `baseline_cell`/`ReturnTable`)를 본 학습 경로(`learning.py` `EpisodeLearner`)로 옮기고 상황 분류를 #54 후보(Pillar up, Dig toward visible 등)에 맞춰 재검토, 커리큘럼·배분·단계 전환·full 워밍업을 모의 검증으로 구현. 표는 #54 이후 후보와 긴 local 과제(G2–G4)에서 실제 검증된 적이 없다.
+
+아래는 이전 기록이다.
+
+# #56 T14D — 실험 1 결과 정리·실험 2 진행 중 (2026-11-14)
+
+현재브랜치 feat/issue-56-table-baseline,코드668449e/#54이전.실험1결과는 docs/results/issue-56.md 를먼저읽는다.30슬롯30/30·925.4틱·미학습대비−40.6%,T2대비차이미확인.같은21상태계단확률40.8%→79.1%는정책후보선호학습이며표의후보별Q예측검증아님.독립CPU raw3,072재생오차0·pytest333/mypy56통과.
+
+실험2시드11015는21:09KST백그라운드시작,이기록시199/3,072.사용자는실험2를백그라운드로유지하고실험1을먼저보고하라고지시했다.새게임을중복실행하지말것.현황은 artifacts/exp/queue_TB-s11015.log 및 TB-train-stone_pick-s11015/summary.json.예정3,072학습→고정185상태→추가20평가(학습뒤10회와합계30)다.종료뒤사전등록판정·원시검산·큐실패전파수정(set -euo pipefail 임시자가검사완료)·최종문서갱신이남는다.구현/사전등록커밋완료·결과문서미커밋·push/merge/#56종료없음.현재main의#54변경을이실험에섞지않는다.
+
+아래는이전기록이다.
+
 # #51 T14B — PR #53 병합·이슈 종료 완료 (2026-11-12)
 
 **최종 게시 상태:** PR https://github.com/sion0507/Minecraft_RL/pull/53 **MERGED**(2026-11-12 17:34:54 KST), merge `a656c200d633c1db7d4ed56a54df6f6df759549e`. #51 https://github.com/sion0507/Minecraft_RL/issues/51 **CLOSED/completed**(17:34:56 KST). 구현·결과 커밋 `61dd164d27e959e56772167f85a389f89c36c7c8`를 push했고 검사된 tree와 merge tree 동일을 확인했다. 로컬main을원격병합결과로fast-forward했으며이최종상태문서도main에커밋/push한다. 종료결과댓글 https://github.com/sion0507/Minecraft_RL/issues/51#issuecomment-6818897546 에현재결과와미검증범위를기록했다.
