@@ -30,6 +30,20 @@ def mc_returns(rows: list[Transition]) -> list[float | None]:
     return targets
 
 
+def within_goal_ev(rows: list[tuple[str, float, float]], minimum: int = 20) -> float | None:
+    """Explained variance of (sub-goal, value, return) rows inside each sub-goal: 0 is that sub-goal's own average.
+
+    The #56 offline number (docs/results/exp-candidate-structure.md 11): sub-goals with few rows are left out."""
+    error = spread = 0.
+    for goal in sorted({g for g, _, _ in rows}):
+        pairs = [(value, target) for g, value, target in rows if g == goal]
+        if len(pairs) >= minimum:
+            mean = statistics.fmean(target for _, target in pairs)
+            error += sum((target - value) ** 2 for value, target in pairs)
+            spread += sum((target - mean) ** 2 for _, target in pairs)
+    return 1 - error / spread if spread > 0 else None
+
+
 def critic_metrics(model: NanoJevAdapter, rows: list[Transition], targets: list[float]) -> dict[str, Any]:
     with torch.no_grad():
         predictions = [float(model.score_features(r.state.features, r.state.mask, r.state.context)[1]["local"]) for r in rows]
