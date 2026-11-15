@@ -1,3 +1,9 @@
+# #64 가려진 첫 칸 tunnel 후보 제거 (2026-11-16)
+
+`navigation._open` 수정, bridge 불변(시계 재인증 불필요). 기록은 DECISIONS·PROGRESS 2026-11-16 #64 절. 다음: #17(계획기 지식·입력 보완).
+
+아래는 이전 기록이다.
+
 # #16 T15 실제 진단 완료·커밋, 사용자 확인 대기 (2026-11-15)
 
 브랜치 `feat/issue-16-initial-diagnostics`(main 956a6be 기준)에 커밋했다. push·PR·#16 종료는 하지 않았다. 결과는 `docs/results/issue-16.md`, 실행 기록은 PROGRESS 최상단 절, 고정 규칙은 DECISIONS 2026-11-15 #16 절. 원시 자료 `runs/issue-16/`(Git 제외; 보상 연결은 `rewards-replay.json`이 기준, summary.json의 rewards는 수정 전 집계). 다음: #17(계획기 지식·입력 보완) — 7B가 곡괭이 전 조약돌만 요구하는 오류가 주 병목. `cell_unobserved` 무실패 반복 후보는 사용자 결정 대기.
