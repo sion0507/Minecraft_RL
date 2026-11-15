@@ -1,3 +1,11 @@
+# #17 T16 계획기 지식 조회·입력 보완 완료(로컬 커밋), 사용자 확인 대기 (2026-11-16)
+
+- worktree `../Minecraft_learning-t17`, 브랜치 `feat/issue-17-planner-knowledge`(main `81652e5` 기준). push·PR·#17 종료는 하지 않았다.
+- 결과: `docs/results/issue-17.md`. 기록: DECISIONS·PROGRESS 2026-11-16 #17 절. 원시 자료 `runs/issue-17/`(Git 제외).
+- 남은 사용자 결정: Astra 6상태 비교(키·지출 상한), 게시.
+
+아래는 이전 기록이다.
+
 # #64 가려진 첫 칸 후보 제거 + `cell_unobserved` 실패 사건 (2026-11-16)
 
 생성기 수정은 PR #65로 병합했다. 후속으로 bridge가 `cell_unobserved` 정지에 `failed`를 남긴다(사용자 결정). 새 시계 fingerprint `5b14eaa5…930e` 63/63, 정보 감사·T07 tunnel·fixture 통과. 기록은 DECISIONS·PROGRESS 2026-11-16 #64 절. 다음: #17(계획기 지식·입력 보완).

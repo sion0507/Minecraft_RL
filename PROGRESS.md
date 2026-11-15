@@ -1,5 +1,32 @@
 # 실행 기록
 
+## 2026-11-16 — #17 [T16] 계획기 지식 조회·입력 보완, 6상태·실제 C4 전후 비교
+
+**구현:**
+- 브랜치 `feat/issue-17-planner-knowledge`, worktree `../Minecraft_learning-t17`. main `81652e5` 위에 rebase했다.
+- 공통 지식 조회 `knowledge.py`, 최근 목표 3개, 제작 재료·수량 피드백. 규칙은 DECISIONS 같은 날 #17 절이다.
+- 오프라인 재생 도구 `tools/replay_planner_states.py`.
+- 검사: pytest 375개 통과, mypy 63파일 통과.
+
+**실제 실행** (`mc-diamond diagnose-initial --groups A,J --config configs/initial_diagnostic.yaml`, 원시 `runs/issue-17/` Git 제외):
+
+| 단계 | 시간 (KST) | 결과 |
+|---|---|---|
+| 1차 | 01:37–02:08 | exit 0 |
+| 2차 | 02:12–02:44 | exit 0 |
+
+- A·J 모두 재생성 목표로 판자 4개를 직접 제작했다. #16에서는 제작이 없었다.
+- 규칙 복구: 2차 A 3/10, J 40/47 (#16은 66/66, 40/45).
+- 4/4 실행에서 판자 뒤 작업대 목표가 나오지 않았다.
+
+**6상태 7B 검증 통과:** 보완 전 4/6 → 1차 5/6 → 2차 6/6. 탐색 상태는 악화됐다(철광석 3).
+
+**비용:** Jev 208요청 US$0.0612, ledger 합계 US$0.0967. CUDA OOM 경고가 1회씩 있었으나 회복했다.
+
+**미실행:** Astra 6상태 비교. 키·지출 승인이 없다.
+
+**결론:** 계획기 학습은 하지 않는다(§5.6 조건 미충족). 자세한 내용은 `docs/results/issue-17.md`.
+
 ## 2026-11-16 — #64 후속: `cell_unobserved` 정지에 `failed` 사건, 시계 재인증
 
 **구현:** bridge `executeMacro`의 실패 이유 목록에 `cell_unobserved`를 넣었다. 결정은 DECISIONS 같은 날 #64 후속 절. bridge harness `fixtures/stair_macros.cjs`에 1x2 통로의 1x3 tunnel 장면을 추가했다(RED 확인: `stopped`만 → GREEN: `failed`·`stopped`, 1틱, 파낸 칸 0). pytest 370 통과, mypy 통과, bridge harness 전부 통과.
