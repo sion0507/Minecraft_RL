@@ -360,3 +360,12 @@ def test_feedback_knowledge_and_executor_name_the_same_wood() -> None:
     task = Goal(goal_id="c4", kind="mine_diamond", target="diamond", quantity=1)
     items = [e["item"] for e in lookup(state, task, [], str(error.value))]
     assert "spruce_planks" in items and "oak_planks" not in items
+
+
+def test_already_satisfied_feedback_explains_that_quantity_is_the_total() -> None:
+    from mc_diamond.goals import GoalError, validate
+    state = _fixture_state().model_copy(update={"inventory": {"birch_log": 3}})
+    with pytest.raises(GoalError) as error:
+        validate('{"kind":"collect","target":"birch_log","quantity":1}', state, "g", "planner")
+    assert error.value.code == "already_satisfied"
+    assert "holding 3 birch_log" in str(error.value) and "TOTAL" in str(error.value) and "more than 3" in str(error.value)

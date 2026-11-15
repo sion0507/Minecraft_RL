@@ -112,9 +112,11 @@ def validate(text: str, observation: Observation, goal_id: str,
         raise GoalError("invalid_format", "Only explore takes a direction: north, south, east or west")
     goal = Goal(goal_id=goal_id, kind=kind, target=str(target), quantity=quantity,  # type: ignore[arg-type]
                 direction=direction, source=source, completion_rule_id=kind)  # type: ignore[arg-type]
-    if kind in MAX_QUANTITY and observation.inventory.get(goal.target, 0) >= quantity:
-        # Provided or earlier stock is not a new success (PLAN §5.1); the planner must ask for more.
-        raise GoalError("already_satisfied", f"Already holding {quantity} {goal.target}")
+    held = observation.inventory.get(goal.target, 0)
+    if kind in MAX_QUANTITY and held >= quantity:
+        # Provided or earlier stock is not a new success (PLAN §5.1); the planner must ask for more (#17 second step).
+        raise GoalError("already_satisfied", f"Already holding {held} {goal.target}; quantity is the desired TOTAL "
+                        f"after the goal, so ask for more than {held} or choose a different goal")
     return goal.model_copy(update={"preconditions": _preconditions(goal, observation)})
 
 
