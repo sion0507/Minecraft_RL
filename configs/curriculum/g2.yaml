@@ -1,0 +1,6 @@
+# PLAN §8.2 task G2: the bridge's own start snapshot and active-tick limit; the goal is fixed.
+backend: rpc
+command: [node, bridge/minecraft.js, --task, G2]
+rpc_timeout_seconds: 180.0
+max_decisions: 12000
+goal: {goal_id: g2-iron, kind: collect, target: iron_ore, quantity: 3}

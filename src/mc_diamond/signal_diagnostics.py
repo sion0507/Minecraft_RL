@@ -10,24 +10,10 @@ from typing import Any
 
 import torch
 
-from .learning import State, Transition, trace_masks
+from .learning import State, Transition, mc_returns as mc_returns
 from .model_input import choice_input, text
 from .nanojev import NanoJevAdapter
 from .schema import CandidateSet, Goal, Observation
-
-
-def mc_returns(rows: list[Transition]) -> list[float | None]:
-    masks = trace_masks(rows)
-    targets: list[float | None] = [None] * len(rows)
-    for i in range(len(rows)-1, -1, -1):
-        row = rows[i]
-        if row.valid and not row.bootstrap:
-            targets[i] = row.reward
-        elif masks[i] and i+1 < len(rows):
-            following = targets[i+1]
-            if following is not None:
-                targets[i] = row.reward + row.discount * following
-    return targets
 
 
 def within_goal_ev(rows: list[tuple[str, float, float]], minimum: int = 20) -> float | None:

@@ -208,6 +208,21 @@ PYTHONFAULTHANDLER=1 uv run --extra model mc-diamond pilot-wood --config configs
 
 `configs/wood_pilot_mock.yaml`은 **공개 NanoJev + scripted mock 게임**입니다. 물리나 학습 성능의 검증이 아닙니다. 모델 파일 없이 개발 검사에서는 기존 tiny model을 다운로드 경계에서 대체하며 공통 CLI/RPC/PPO는 실제 코드를 사용합니다. 실제 실행 근거와 미실행은 PROGRESS.md를 따릅니다.
 
+## 본 학습 커리큘럼 (#18 / T17)
+
+`train`은 local 블록 배분 → local 종료 연결 진단 → full 학습을 한 번에 실행합니다. 지금은 **모의(mock) 과제만** 실행합니다. 실제 과제(`configs/curriculum.yaml`)는 experiment lock(#20)이 생길 때까지 거절하고, 정식 본 학습은 #21입니다.
+
+```bash
+uv run --extra model mc-diamond train --config <모의 커리큘럼.yaml> --output runs/<새 폴더>
+```
+
+- **local:** G1–G4에 처음 1,000결정씩, 이후 1,000결정 블록마다 과제별 최근 학습 에피소드 20개의 실패율로 배정합니다. 표본이 없는 과제가 먼저이고 동률은 G1→G4입니다. G4 최소 6,000이 실패율보다 먼저 적용됩니다.
+- **local 시간 비용:** 활성 1,200틱당 1입니다(2026-11-15 사용자 결정, #57). full은 PLAN §8.1의 초당 −0.001 그대로입니다.
+- **local 기준값:** 어드밴티지는 과제가 끝날 때까지의 수익에서 (목표, 보유량, 상황)별 수익 표를 뺀 값입니다(2026-11-15 사용자 결정, #56). 첫 rollout부터 actor를 학습합니다.
+- **연결 진단:** local이 끝나면 학습된 actor로 G1–G3 각 5회와 C4 1회를 실행합니다. 성공률이 낮아도 진행하고, actor 갱신이 없었거나 진단 실행이 오류로 끝나면 보류합니다(exit 1).
+- **full:** 첫 2 rollout(256결정)은 full critic만 학습하고 나머지 14,744결정에서 actor를 학습합니다.
+- 출력 폴더에 에피소드별 trace(`*.jsonl.gz`), `initial`/`local`/`final.safetensors`, `summary.json`(블록 배정과 규칙, 과제별 결정·성공·강제 결정 수, 진단 결과와 진행/보류 판단, 워밍업 확인)이 남습니다.
+
 ## 실제 Minecraft 실행
 
 이 작업공간에는 사용자의 EULA 동의 후 Minecraft 1.16.5, Fabric Loader 0.16.14, Carpet 1.4.44를 `worlds/server/`에 설치했습니다. Java 21.0.12.1·Node 24.20.0·Mineflayer 4.39.0에서 실제 연결을 확인했습니다. Linux의 `flock`으로 서버 디렉터리 사용을 잠급니다. 출처와 정확한 해시는 `third_party/README.md` 및 로컬 `worlds/server/installation.json`에 있습니다.

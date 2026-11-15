@@ -1,0 +1,6 @@
+# PLAN §8.2 task G4: the bridge's own start snapshot and active-tick limit; the goal is fixed.
+backend: rpc
+command: [node, bridge/minecraft.js, --task, G4]
+rpc_timeout_seconds: 180.0
+max_decisions: 18000
+goal: {goal_id: g4-diamond, kind: mine_diamond, target: diamond, quantity: 1}

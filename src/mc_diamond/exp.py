@@ -20,6 +20,7 @@ import yaml
 from . import navigation
 from .episode import emit, error_summary, run_episode
 from .evaluation import SERVER_ERRORS, bridge_command
+from .goals import Ask
 from .rpc import EpisodeError, RpcSession
 from .schema import CandidateSet, EpisodeConfig, ErrorInfo, Goal, Observation, PPOConfig, SelectionResult
 from .selectors import Selector, result
@@ -46,7 +47,7 @@ def write_json(path: Path, data: Any) -> None:
 
 
 def run_one(config: EpisodeConfig, path: Path, directory: Path, identity: str, number: int,
-            select: Selector, learner: Any = None) -> dict[str, Any]:
+            select: Selector, learner: Any = None, planner: Ask | None = None) -> dict[str, Any]:
     attempt_id = f"{identity}:{number}"
     started = time.monotonic()
     trace = directory / f"{identity}-{number}.jsonl.gz"
@@ -55,7 +56,7 @@ def run_one(config: EpisodeConfig, path: Path, directory: Path, identity: str, n
             with RpcSession(bridge_command(config, path), config.rpc_timeout_seconds) as session:
                 summary = run_episode(config, session.policy(), lambda: session.reset(identity, attempt_id), identity,
                                       attempt_id, macros=True, select=select, verification=session.verification_log,
-                                      learning=learner)
+                                      learning=learner, planner=planner)
         except (EpisodeError, OSError, ValueError, RuntimeError) as failure:
             error = failure.error if isinstance(failure, EpisodeError) else ErrorInfo(code="invalid_step", message=str(failure))
             emit("error", error)
@@ -65,7 +66,7 @@ def run_one(config: EpisodeConfig, path: Path, directory: Path, identity: str, n
             "reason": summary.reason, "error_code": summary.error.code if summary.error else None,
             "error": summary.error.message if summary.error else None,
             "active_ticks": summary.active_ticks, "decisions": summary.decisions, "selections": summary.selection_requests,
-            "reward_total": summary.reward_total, "acquired": summary.direct_acquired, "crafted": summary.direct_crafted,
+            "reward_total": summary.reward_total, "actor_transitions": summary.actor_transitions, "acquired": summary.direct_acquired, "crafted": summary.direct_crafted,
             "subgoals": [{"goal": o.goal_id, "completed": o.completed, "end_tick": o.end_tick, "macros": o.macros}
                          for o in summary.goal_outcomes],
             "wall_seconds": time.monotonic() - started}
