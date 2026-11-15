@@ -1,5 +1,21 @@
 # 실행 기록
 
+## 2026-11-16 — #64 후속: `cell_unobserved` 정지에 `failed` 사건, 시계 재인증
+
+**구현:** bridge `executeMacro`의 실패 이유 목록에 `cell_unobserved`를 넣었다. 결정은 DECISIONS 같은 날 #64 후속 절. bridge harness `fixtures/stair_macros.cjs`에 1x2 통로의 1x3 tunnel 장면을 추가했다(RED 확인: `stopped`만 → GREEN: `failed`·`stopped`, 1틱, 파낸 칸 0). pytest 370 통과, mypy 통과, bridge harness 전부 통과.
+
+**실제 Minecraft(`tools/verify_t07.py clock information tunnels diamond`, HEAD `b031595`, 작업트리 깨끗, 원시 `artifacts/issue-64/t07/` Git 제외):**
+
+|검사|결과|
+|---|---|
+|63조건 시계 인증|**63/63 통과**, 새 fingerprint `5b14eaa5…930e`|
+|정보 감사|통과(`information_verified=true`)|
+|T07 tunnel 관리자 장면 6개|모두 기대 이유: 8x2·2x3 완료, 도구 파손, 틱 상한, 도구 없음 무효, 모래에 묻힌 뒤 자기 칸부터 잘라 완료. 모두 `pause_verified=true`|
+|다이아/철 fixture|diamond·iron 목표 완료, diamond_given exit 1·성공 아님(#44와 같은 예상 결과). 관리자 배치라 자연 성공 아님|
+
+- G4 snapshot 복원 확인(`restore.json`).
+- **미실행:** 자연 G4·G2, T04–T06 회귀. 정지 이유와 사건 목록만 바뀌어 물리·관측 경로는 같다고 판단해 생략했다. 실제 게임에서 `cell_unobserved`의 `failed`가 나는 장면은 따로 만들지 않았다(harness만).
+
 ## 2026-11-16 — #64 가려진 첫 칸 tunnel 후보 제거
 
 - `navigation._open`이 매크로가 바로 멈출 첫 칸(보이지 않음, 또는 천장에 가려 미관측)을 거부한다. 규칙·근거는 DECISIONS 같은 날 #64 절. bridge 불변이라 시계 재인증 없음.

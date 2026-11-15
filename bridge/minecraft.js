@@ -935,7 +935,8 @@ async function executeMacro (candidate, recoveryWait = false, near = false) {
   history = [...history.slice(-15), candidate.action_kind + ':' + reason]
   state = await observation(near)
   events.push(...drainEvents())
-  if (invalid || ['output_not_ready', 'operation_failed', 'operation_unconfirmed', 'craft_unconfirmed', 'collect_unconfirmed', 'place_unconfirmed'].includes(reason)) events.push(event('failed'))
+  if (invalid || ['output_not_ready', 'operation_failed', 'operation_unconfirmed', 'craft_unconfirmed', 'collect_unconfirmed', 'place_unconfirmed',
+    'cell_unobserved'].includes(reason)) events.push(event('failed'))
   if (!events.length || !['cluster_completed', 'equip_completed', 'wait_completed', 'craft_completed', 'place_completed', 'furnace_loaded', 'furnace_collected', 'stairs_completed', 'tunnel_completed'].includes(reason)) events.push(event('stopped'))
   return stepResult(candidate, started, ticks, state, events, reason,
     { invalid, path: pathTaken, distanceMoved: distance, digTicks })

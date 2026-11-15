@@ -361,6 +361,15 @@ async function main () {
     }
   }
   {
+    // #64: from a 1x2 corridor the ceiling hides the taller section's head cell; the stop is a failure, not a quiet stop.
+    const s = scene({ blocks: { '0,67,0': 'stone' } })
+    const step = await s.tunnel({ cells: 1, height: 3 })
+    assert.equal(step.reason, 'cell_unobserved')
+    assert.equal(step.actual_ticks, 1)
+    assert.deepEqual(s.dug, [])
+    assert.deepEqual(step.events.map(e => e.kind), ['failed', 'stopped'])
+  }
+  {
     const s = scene({ blocks: { '1,64,0': 'air', '1,63,0': 'air' } })
     const step = await s.tunnel({ cells: 1 })
     assert.equal(step.reason, 'unsafe_floor')
