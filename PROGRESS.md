@@ -3,7 +3,7 @@
 ## 2026-11-16 — #64 가려진 첫 칸 tunnel 후보 제거
 
 - `navigation._open`이 매크로가 바로 멈출 첫 칸(보이지 않음, 또는 천장에 가려 미관측)을 거부한다. 규칙·근거는 DECISIONS 같은 날 #64 절. bridge 불변이라 시계 재인증 없음.
-- 검증: mock 테스트 `test_cli_offers_no_tall_tunnel_whose_first_cut_is_hidden_behind_the_ceiling`(미관측·비가시 2개), 기존 테스트 전체, mypy. #16 실제 trace 재생으로 1틱 `cell_unobserved` 7/7 제거·진행 tunnel 16/16 유지·계단 184/184 불변. 실제 Minecraft 재실행은 하지 않았다.
+- 검증: mock 테스트 `test_cli_offers_no_tall_tunnel_whose_first_cut_is_hidden_behind_the_ceiling`(미관측·비가시 2개), 묻힌 상태에서 tunnel 유지 테스트(리뷰에서 찾은 회귀), 기존 테스트 전체, mypy. #16 실제 trace 재생으로 1틱 `cell_unobserved` 7/7 제거·진행 tunnel 16/16 유지·계단 184/184 불변. 실제 Minecraft 재실행은 하지 않았다.
 - 남은 것: 재시도 행동 상태·재계획 계획기 상태는 여전히 미확보다(이번에 새로 수집하지 않음).
 
 ## 2026-11-15 — #16 [T15] 사전 G4·초기 A/J 진단 실제 실행 완료(개발 진단)

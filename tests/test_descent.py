@@ -331,6 +331,13 @@ def test_cli_offers_no_tall_tunnel_whose_first_cut_is_hidden_behind_the_ceiling(
     assert [c["params"]["height"] for c in tunnels(first_candidates(output))] == [2, 2]
 
 
+def test_cli_still_offers_tunnels_when_gravel_refills_the_head_cell(tmp_path: Path) -> None:
+    # Buried, the macro cuts its own refilled cell first; the hidden next column is no first cut (#64 review).
+    buried = [*ground(11)[:2], cell("gravel", 0, 12, 0, support=True)]
+    _, output = run(tmp_path, chamber(observed_map=buried), [stop_step()], goal=DIAMOND)
+    assert [c["params"]["height"] for c in tunnels(first_candidates(output))] == [2, 2, 3]
+
+
 def test_cli_never_offers_a_tunnel_back_over_visited_ground(tmp_path: Path) -> None:
     _, output = run(tmp_path, chamber(visited=[[0.0, 11.0, 0.0], [1.0, 11.0, 0.0]]), [stop_step()], goal=DIAMOND)
     assert [1, 0] not in [c["params"]["direction"] for c in tunnels(first_candidates(output))]

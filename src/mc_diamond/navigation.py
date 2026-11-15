@@ -288,13 +288,16 @@ def _open(observation: Observation, stop_blocks: list[str], column: list[tuple[i
     Whatever is still unseen is judged by the macro at the moment it is exposed. The macro stops at once on a first cut
     (`column` is in its cut order) that is not visible, so an observed cell vetoes that too: the first cut is known but
     out of sight, or unseen behind the bot's own solid cell beside it, like the next top cell from a 1x2 tunnel (#64).
+    A buried bot (refilled own cell) cuts that own cell first, so the column is no first cut then.
     """
     cells = {tuple(cell.position): cell for cell in observation.observed_map}
-    first = next((p for p in column if not (p in cells and cells[p].passable)), None)
-    if first is not None:
-        x, _, z = map(math.floor, observation.position)
-        beside = cells.get((x, first[1], z))
-        if first in cells and not cells[first].visible or first not in cells and beside and not beside.passable:
+    x, y, z = map(math.floor, observation.position)
+    blocked = {p for p, cell in cells.items() if not cell.passable}
+    first = next((p for p in column if p not in cells or p in blocked), None)
+    if first is not None and (x, y, z) not in blocked and (x, y + 1, z) not in blocked:
+        out_of_sight = first in cells and not cells[first].visible
+        behind_own = first not in cells and (x, first[1], z) in blocked
+        if out_of_sight or behind_own:
             return False
     hazards = [cell.position for cell in cells.values() if cell.hazard]
     if any(max(abs(a - b) for a, b in zip(point, hazard)) <= 1 for hazard in hazards for point in (*column, floor)):
@@ -433,6 +436,8 @@ def target_cut(observation: Observation, goal: Goal, target: tuple[float, ...], 
     if rise < 0:
         count = min(count, y - SAFE_BAND[0])
     column = [(x + direction[0], y + h + rise, z + direction[1]) for h in (range(height) if rise > 0 else reversed(range(height)))]
+    if rise > 0:
+        column.insert(0, (x, y + 2, z))  # the macro clears the cell above the head first, like the ascent stairs
     if count < 1 or not _open(observation, stop, column, (x + direction[0], y + rise - 1, z + direction[1])):
         return None
     params: dict[str, JsonValue] = {"direction": list(direction), "stop_blocks": list(stop), "map_version": observation.map_version,
