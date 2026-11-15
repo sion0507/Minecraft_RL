@@ -275,7 +275,7 @@ class EpisodeLearner:
         self.flush_on_finish = flush_on_finish
         self.discovery_reward = discovery_reward
         self.pilot_signal = pilot_signal
-        self.tick_cost: float | None = None  # local price per active tick, set by the runner (None: PLAN 8.1)
+        self.tick_cost: float | None = None  # price per active tick, set by the runner (None: PLAN 8.1)
         self.update_reports: list[dict[str, Any]] = []
         # #18 (user decision 2026-11-15): local advantages subtract the return table instead of the local critic.
         # The local head still fits those returns but nothing reads it. Full rollouts need a learner without a table.
