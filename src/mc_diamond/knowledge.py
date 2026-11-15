@@ -14,11 +14,13 @@ from importlib.resources import files
 from typing import Any
 
 from .goals import LOGS, TOOLS
-from .production import FUELS, RECIPES
+from .production import FUELS, RECIPES, pick_recipe
 from .schema import Goal, GoalOutcome, Observation
 
-KNOWLEDGE_HASH = hashlib.sha256(files("mc_diamond").joinpath("knowledge.py").read_bytes()
-                                + files("mc_diamond").joinpath("recipes.json").read_bytes()).hexdigest()
+KNOWLEDGE_SOURCE = "Minecraft Java 1.16.5 rules: recipes.json, goals.TOOLS/LOGS (navigation.PICKS), production.FUELS"
+# The lookup reads those modules too, so their files are part of the lock hash.
+KNOWLEDGE_HASH = hashlib.sha256(b"".join(files("mc_diamond").joinpath(name).read_bytes() for name in (
+    "knowledge.py", "recipes.json", "goals.py", "navigation.py", "production.py"))).hexdigest()
 WOODS = [log.removesuffix("_log") for log in LOGS]
 CRAFTED = {recipe["item"] for recipe in RECIPES}
 ALIASES = {"diamond_ore": "diamond"}
@@ -49,8 +51,7 @@ def _entry(item: str, wood: str, stock: dict[str, int]) -> tuple[dict[str, Any],
         return {"item": item, "held": held, "obtain": MINED[item], "tool": tools}, [tool]
     if item == "iron_ingot":
         return {"item": item, "held": held, "obtain": SMELT, "needs": {"iron_ore": 1}, "facility": "furnace"}, ["iron_ore", "furnace"]
-    variants = [r for r in RECIPES if r["item"] == item]
-    recipe = next((r for r in variants if any(n.startswith(f"{wood}_") for n in r["ingredients"])), variants[0])
+    recipe = pick_recipe(item, stock, f"{wood}_")
     return ({"item": item, "held": held, "obtain": "craft", "makes": recipe["count"], "needs": recipe["ingredients"],
              "needs_crafting_table": recipe["table"]}, [*recipe["ingredients"], *(["crafting_table"] if recipe["table"] else [])])
 

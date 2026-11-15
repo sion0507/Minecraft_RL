@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from .navigation import PICKS, SAFE_BAND, hazard_distance
-from .production import FUELS, RECIPES
+from .production import FUELS, RECIPES, pick_recipe
 from .schema import Goal, GoalOutcome, GoalSource, Observation, PlannerSettings, StepResult
 
 FAILURE_LIMIT = 3
@@ -79,8 +79,7 @@ def _preconditions(goal: Goal, observation: Observation) -> list[str]:
                     raise GoalError("precondition", f"{goal.target} needs a carried or observed crafting_table")
                 return [f"ingredient:{name}*{count * repeats}" for name, count in recipe["ingredients"].items()] + (
                     ["facility:crafting_table"] if recipe["table"] else [])
-        recipe = max((r for r in RECIPES if r["item"] == goal.target), key=lambda r: sum(
-            min(stock.get(name, 0), count) for name, count in r["ingredients"].items()))
+        recipe = pick_recipe(goal.target, stock)
         repeats = math.ceil(need / recipe["count"])
         needs = ", ".join(f"{name}*{count * repeats} (held {stock.get(name, 0)})" for name, count in recipe["ingredients"].items())
         raise GoalError("precondition", f"Carried ingredients cannot craft {goal.quantity} {goal.target}: needs {needs}")
@@ -176,7 +175,7 @@ class Planning:
                        "planner_regeneration_errors": 0, "rule_recoveries": 0, "goal_decisions": 0}
 
     def decide(self, observation: Observation, trigger: str,
-               recent: Sequence[GoalOutcome] = ()) -> tuple[Goal, dict[str, object]]:
+               recent: Sequence[GoalOutcome]) -> tuple[Goal, dict[str, object]]:
         self.counts["goal_decisions"] += 1
         goal_id = f"{self.task.goal_id}:{self.counts['goal_decisions']}"
         requests: list[dict[str, object]] = []

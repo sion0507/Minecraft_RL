@@ -101,7 +101,7 @@ def models(output: Path) -> None:
              "knowledge": None}, ensure_ascii=False)}]
         saved = policy_candidates(observation, goal, macros=True)
         count = [len(qwen.apply_chat_template(m, add_generation_prompt=True, tokenize=True, return_dict=True)["input_ids"])
-                 for m in (messages(observation, goal, None), legacy)]
+                 for m in (messages(observation, goal, None, []), legacy)]
         row: dict[str, Any] = {"planner_tokens": count[0], "planner_tokens_old_64_state": count[1],
                                "state_chars": len(text(public_state(observation))), "candidates": len(saved.candidates)}
         if saved.candidates and any(saved.mask):
@@ -114,7 +114,7 @@ def models(output: Path) -> None:
                 nanojev.encode_candidates(choice_input(observation, goal, saved))
             torch.cuda.synchronize()
             row["nanojev_seconds"], row["nanojev_peak_bytes"] = time.monotonic() - started, torch.cuda.max_memory_allocated()
-        planner(observation, goal, None)
+        planner(observation, goal, None, [])
         call = calls[-1]
         row["qwen"] = {k: call.get(k) for k in ("input_tokens", "output_tokens", "latency_seconds", "peak_allocated_bytes", "reply")}
         row["cuda_allocated_bytes_with_both_models"] = torch.cuda.memory_allocated()

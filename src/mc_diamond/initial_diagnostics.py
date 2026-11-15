@@ -25,7 +25,7 @@ from .navigation import PICKS, SAFE_BAND
 from .planner import PROMPT_HASH, load_planner, messages
 from .rewards import RewardLedger
 from .rpc import EpisodeError, RpcSession
-from .schema import Candidate, CandidateSet, Contract, EpisodeConfig, EpisodeSummary, Goal, JevConfig, Observation, StepResult
+from .schema import Candidate, CandidateSet, Contract, EpisodeConfig, EpisodeSummary, Goal, GoalOutcome, JevConfig, Observation, StepResult
 from .selectors import signature
 
 TICK_COST = 1 / 1200  # main-training reward price per active tick, local and full (2026-11-15, CurriculumConfig.tick_cost)
@@ -299,11 +299,14 @@ def pick_planner_states(traces: list[Path], task: Goal) -> list[dict[str, Any]]:
                 data, observation = row["data"], Observation.model_validate(before)
                 situation = planner_situation(observation, data["trigger"])
                 if situation and situation not in found:
-                    previous = [o for o in outcomes if o["end_tick"] <= observation.active_ticks][-1:]
+                    recent = [o for o in outcomes if o["end_tick"] <= observation.active_ticks][-3:]
+                    previous = recent[-1:]
                     found[situation] = {"situation": situation, "source": f"{trace}#decision{data['decision']}",
                                         "trigger": data["trigger"], "observation": before, "task": task.model_dump(mode="json"),
                                         "previous_goal": previous[0] if previous else None, "prompt_sha256": PROMPT_HASH,
-                                        "messages": messages(observation, task, None), "requests": data["requests"],
+                                        "recent_goals": recent,
+                                        "messages": messages(observation, task, None, [GoalOutcome.model_validate(o) for o in recent]),
+                                        "requests": data["requests"],
                                         "adopted": data["goal"], "adopted_source": data["source"]}
     return [found.get(s, {"situation": s, "source": None, "missing": "not reached in the short C4 traces"})
             for s in PLANNER_SITUATIONS]

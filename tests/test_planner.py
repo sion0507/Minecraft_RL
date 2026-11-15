@@ -96,7 +96,7 @@ def test_malformed_goal_fields_reach_common_recovery_instead_of_crashing(reply: 
     from mc_diamond.schema import Goal, Observation, PlannerConfig
     state = Observation.model_validate(json.loads(Path("fixtures/model_episode.json").read_text())["initial"])
     task = Goal(goal_id="wood", kind="collect", target="oak_log", quantity=1)
-    goal, decision = Planning(task, PlannerConfig(backend="scripted", outputs=[reply, reply])).decide(state, "episode_start")
+    goal, decision = Planning(task, PlannerConfig(backend="scripted", outputs=[reply, reply])).decide(state, "episode_start", [])
     assert goal.source == "rule_recovery"
     assert isinstance(decision["requests"], list) and len(decision["requests"]) == 2
 
@@ -122,10 +122,10 @@ def test_common_prompt_uses_only_validated_bounded_observation_and_rejects_injec
     from mc_diamond.schema import Goal, Observation
     observation = Observation.model_validate(json.loads(Path("fixtures/model_episode.json").read_text())["initial"])
     task = Goal(goal_id="wood", kind="collect", target="oak_log", quantity=1)
-    first = messages(observation, task, None)
+    first = messages(observation, task, None, [])
     changed = observation.model_copy(update={"episode_id": "different-admin-reset-id", "attempt_id": "other"})
-    assert messages(changed, task, None) == first
-    assert messages(observation.model_copy(update={"seed": 123}), task, None) == first
+    assert messages(changed, task, None, []) == first
+    assert messages(observation.model_copy(update={"seed": 123}), task, None, []) == first
     with pytest.raises(ValueError):
         Observation.model_validate({**observation.model_dump(), "seed": 123})
 
@@ -170,10 +170,10 @@ def test_astra_access_failures_keep_attempt_costs_and_do_not_become_goal_recover
     plan = Planning(task, settings, ask)
     if condition == "secret_reply":
         # Secret text is redacted BEFORE it reaches goal decisions or provider logs.
-        assert ask(observation, task, None) == "[REDACTED]"
+        assert ask(observation, task, None, []) == "[REDACTED]"
     else:
         with pytest.raises(EpisodeError) as error:
-            plan.decide(observation, "episode_start")
+            plan.decide(observation, "episode_start", [])
         assert "secret-sentinel" not in str(error.value)
         if condition == "request_error":
             assert error.value.error.code == "planner_error" and reports[-1]["http_status"] == 422
@@ -185,7 +185,7 @@ def test_astra_access_failures_keep_attempt_costs_and_do_not_become_goal_recover
         ledger = json.loads(path.read_text())
         assert ledger["calls"] == 1 and float(ledger["reserved_usd"]) == 0.01
         with pytest.raises(EpisodeError):
-            ask(observation, task, None)
+            ask(observation, task, None, [])
         assert len(attempts) == 1
 
 
@@ -214,7 +214,7 @@ def test_provider_cost_ceiling_violation_persistently_stops_the_approval(
     task = Goal(goal_id="wood", kind="collect", target="oak_log", quantity=1)
     for _ in range(2):  # restarting the adapter must retain the billing violation
         with pytest.raises(EpisodeError):
-            AstraPlanner(settings, path, lambda kind, report: None)(observation, task, None)
+            AstraPlanner(settings, path, lambda kind, report: None)(observation, task, None, [])
     assert len(requests) == 1
     ledger = json.loads(path.read_text())
     assert ledger["blocked"] and float(ledger["reported_cost_usd"]) == 0.03
@@ -310,7 +310,8 @@ def test_knowledge_lists_the_task_chain_raw_first_with_held_counts_and_no_world_
     assert all(e["held"] == 0 for e in entries)
     pick = next(e for e in entries if e["item"] == "wooden_pickaxe")
     assert pick["needs"] == {"oak_planks": 3, "stick": 2} and pick["needs_crafting_table"]
-    assert str(state.position[1]) not in json.dumps(entries)
+    fields = {"item", "held", "obtain", "makes", "needs", "needs_crafting_table", "tool", "facility"}
+    assert all(set(entry) <= fields for entry in entries)  # game rules and carried counts only, never cells
 
 
 def test_knowledge_does_not_expand_what_is_already_held() -> None:
@@ -346,3 +347,16 @@ def test_planner_input_carries_recent_goals_knowledge_and_ingredient_feedback() 
     assert payload["recent_goals"] == [{"kind": "collect", "target": "oak_log", "source": "planner", "completed": False,
         "end_reason": "consecutive_failures", "macros": 3, "failures": 3, "failure_reasons": {"no_path": 3}, "direct": {}}]
     assert [e["item"] for e in payload["knowledge"]][-1] == "diamond"
+
+
+def test_feedback_knowledge_and_executor_name_the_same_wood() -> None:
+    from mc_diamond.goals import GoalError, validate
+    from mc_diamond.knowledge import lookup
+    from mc_diamond.schema import Goal
+    state = _fixture_state().model_copy(update={"inventory": {"spruce_log": 1}})  # an oak_log is observed, spruce carried
+    with pytest.raises(GoalError) as error:
+        validate('{"kind":"craft","target":"stick","quantity":4}', state, "g", "planner")
+    assert "spruce_planks*2 (held 0)" in str(error.value)
+    task = Goal(goal_id="c4", kind="mine_diamond", target="diamond", quantity=1)
+    items = [e["item"] for e in lookup(state, task, [], str(error.value))]
+    assert "spruce_planks" in items and "oak_planks" not in items

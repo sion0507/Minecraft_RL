@@ -11,7 +11,8 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
-from .knowledge import KNOWLEDGE_HASH, lookup
+from .goals import Ask
+from .knowledge import KNOWLEDGE_HASH, KNOWLEDGE_SOURCE, lookup
 from .model_input import INPUT_HASH, memory_counts, public_state, text
 from .rpc import EpisodeError
 from .schema import AstraPlannerConfig, ErrorInfo, Goal, GoalOutcome, LocalPlannerConfig, Observation, PlannerSettings
@@ -22,7 +23,7 @@ Emit = Callable[[str, dict[str, Any]], None]
 
 
 def messages(observation: Observation, task: Goal, feedback: str | None,
-             recent: Sequence[GoalOutcome] = ()) -> list[dict[str, str]]:
+             recent: Sequence[GoalOutcome]) -> list[dict[str, str]]:
     # Revalidate at the provider boundary: mutated model_copy objects cannot smuggle administrator fields.
     observation = Observation.model_validate(observation.model_dump())
     task = Goal.model_validate(task.model_dump())
@@ -33,6 +34,12 @@ def messages(observation: Observation, task: Goal, feedback: str | None,
                "knowledge": lookup(observation, task, recent, feedback),  # PLAN §5.5, applied by #17
                "feedback": feedback}
     return [{"role": "system", "content": PROMPT}, {"role": "user", "content": text(payload)}]
+
+
+def sent(prompt: list[dict[str, str]]) -> dict[str, Any]:
+    """Per-call log of the bounded memory and the knowledge items that went to the provider (PLAN §5.5 link)."""
+    payload = json.loads(prompt[1]["content"])
+    return {"memory": memory_counts(payload["observation"]), "knowledge": [entry["item"] for entry in payload["knowledge"]]}
 
 
 def failure(code: Literal["planner_error", "planner_unavailable", "permission_denied", "invalid_request"] = "planner_error") -> EpisodeError:
@@ -71,7 +78,7 @@ class LocalPlanner:
         self.config, self.emit = config, emit
         emit("planner_loaded", {"backend": "local_7b", "model": config.model, "version": config.version,
             "files_sha256": manifest["files_sha256"], "prompt_sha256": PROMPT_HASH, "input_rules_sha256": INPUT_HASH,
-            "knowledge_sha256": KNOWLEDGE_HASH,
+            "knowledge_sha256": KNOWLEDGE_HASH, "knowledge_source": KNOWLEDGE_SOURCE,
             "quantization": "nf4_double_quant_bf16", "temperature": 0, "decoding": "greedy", "do_sample": False,
             "max_new_tokens": config.max_new_tokens, "context_limit": 8192,
             "device": torch.cuda.get_device_name(), "torch": torch.__version__, "cuda": torch.version.cuda,
@@ -80,7 +87,7 @@ class LocalPlanner:
             "peak_allocated_bytes": torch.cuda.max_memory_allocated(), "training": False})
 
     def __call__(self, observation: Observation, task: Goal, feedback: str | None,
-                 recent: Sequence[GoalOutcome] = ()) -> str:
+                 recent: Sequence[GoalOutcome]) -> str:
         import torch
 
         prompt = messages(observation, task, feedback, recent)
@@ -88,7 +95,7 @@ class LocalPlanner:
             return_dict=True, return_tensors="pt").to(self.model.device)
         length = inputs["input_ids"].shape[-1]
         record = {"backend": "local_7b", "model": self.config.model, "version": self.config.version, "prompt_sha256": PROMPT_HASH,
-                  "input_tokens": length, "memory": memory_counts(json.loads(prompt[1]["content"])["observation"]),
+                  "input_tokens": length, **sent(prompt),
                   "regeneration": feedback is not None, "cost_usd": 0.0}
         if length + self.config.max_new_tokens > 8192:
             self.emit("planner_call", {**record, "error": "context_exceeded", "latency_seconds": 0.0})
@@ -120,13 +127,13 @@ class AstraPlanner:
         emit("planner_loaded", {"backend": "astra", "provider": config.provider, "model": config.model, "version": config.version,
             "endpoint": config.endpoint, "protocol": "chat_completions", "supported_settings": config.supported_settings,
             "prompt_sha256": PROMPT_HASH, "input_rules_sha256": INPUT_HASH,
-            "knowledge_sha256": KNOWLEDGE_HASH, "rates_checked_on": config.rates_checked_on,
+            "knowledge_sha256": KNOWLEDGE_HASH, "knowledge_source": KNOWLEDGE_SOURCE, "rates_checked_on": config.rates_checked_on,
             "input_usd_per_million": config.input_usd_per_million, "output_usd_per_million": config.output_usd_per_million,
             "max_calls": config.max_calls, "max_usd": config.max_usd, "request_usd_ceiling": config.request_usd_ceiling,
             "approved": config.approved, "access_verified": False})
 
     def __call__(self, observation: Observation, task: Goal, feedback: str | None,
-                 recent: Sequence[GoalOutcome] = ()) -> str:
+                 recent: Sequence[GoalOutcome]) -> str:
         from .planner_budget import record_cost, reserve
 
         if not self.config.approved or not self.config.approval_reference:
@@ -143,7 +150,7 @@ class AstraPlanner:
         started = time.monotonic()
         report: dict[str, Any] = {"backend": "astra", "provider": self.config.provider, "model": self.config.model,
             "version": self.config.version, "prompt_sha256": PROMPT_HASH, "regeneration": feedback is not None,
-            "memory": memory_counts(json.loads(prompt[1]["content"])["observation"]),
+            **sent(prompt),
             "reserved_usd": self.config.request_usd_ceiling, "usage": None, "cost_usd": None}
         try:
             opener = urllib.request.build_opener(NoRedirect())
@@ -187,7 +194,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def load_planner(config: PlannerSettings, config_path: Path, emit: Emit) -> Callable[..., str]:
+def load_planner(config: PlannerSettings, config_path: Path, emit: Emit) -> Ask:
     if config.backend == "scripted":
         replies = iter(config.outputs)
         return lambda *_: next(replies, "")
