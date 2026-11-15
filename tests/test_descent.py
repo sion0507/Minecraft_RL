@@ -321,6 +321,16 @@ def test_cli_only_an_observed_cell_can_veto_a_tunnel(tmp_path: Path, veto: dict[
     assert [1, 0] not in directions and [-1, 0] in directions
 
 
+@pytest.mark.parametrize("top", [[], [cell("stone", x, 13, z, support=True, visible=False) for x, z in ((1, 0), (-1, 0), (0, 1), (0, -1))]],
+                         ids=["unseen", "not-visible"])
+def test_cli_offers_no_tall_tunnel_whose_first_cut_is_hidden_behind_the_ceiling(tmp_path: Path, top: list[dict[str, Any]]) -> None:
+    # #64: inside a 1x2 tunnel the ceiling hides the next column's top cell; the top-down cut would stop at once.
+    walls = [cell("stone", x, y, z, support=True) for x, z in ((1, 0), (-1, 0), (0, 1), (0, -1)) for y in (10, 11, 12)]
+    corridor = [*ground(11), cell("stone", 0, 13, 0, support=True), *walls, *top]
+    _, output = run(tmp_path, chamber(observed_map=corridor), [stop_step()], goal=DIAMOND)
+    assert [c["params"]["height"] for c in tunnels(first_candidates(output))] == [2, 2]
+
+
 def test_cli_never_offers_a_tunnel_back_over_visited_ground(tmp_path: Path) -> None:
     _, output = run(tmp_path, chamber(visited=[[0.0, 11.0, 0.0], [1.0, 11.0, 0.0]]), [stop_step()], goal=DIAMOND)
     assert [1, 0] not in [c["params"]["direction"] for c in tunnels(first_candidates(output))]
