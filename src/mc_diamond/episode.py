@@ -217,7 +217,7 @@ def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
                 break
             if active is None:
                 retries = planning.counts["planner_regeneration_requests"]
-                adopted, decision = planning.decide(observation, trigger)
+                adopted, decision = planning.decide(observation, trigger, outcomes[-3:])
                 if chain:
                     adopted = chain[chain_index]
                     decision.update(goal=adopted.model_dump(mode="json"))
@@ -373,7 +373,7 @@ def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
             truncated, reason = True, "decision_limit"
         if learning is not None and learning.needs_bootstrap and observation.remaining_ticks > 0 and observation.health > 0:
             if active is None:
-                adopted, decision = planning.decide(observation, trigger)
+                adopted, decision = planning.decide(observation, trigger, outcomes[-3:])
                 emit("goal_decision", decision)
                 active = ActiveGoal(adopted, observation)
             learning.begin(observation, active.goal, policy_candidates(observation, active.goal, movement=movement, macros=macros))

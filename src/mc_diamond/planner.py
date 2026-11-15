@@ -7,24 +7,31 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+from .knowledge import KNOWLEDGE_HASH, lookup
 from .model_input import INPUT_HASH, memory_counts, public_state, text
 from .rpc import EpisodeError
-from .schema import AstraPlannerConfig, ErrorInfo, Goal, LocalPlannerConfig, Observation, PlannerSettings
+from .schema import AstraPlannerConfig, ErrorInfo, Goal, GoalOutcome, LocalPlannerConfig, Observation, PlannerSettings
 
 PROMPT = Path(__file__).with_name("planner_prompt.txt").read_text(encoding="utf-8").strip()
 PROMPT_HASH = hashlib.sha256(PROMPT.encode()).hexdigest()
 Emit = Callable[[str, dict[str, Any]], None]
 
 
-def messages(observation: Observation, task: Goal, feedback: str | None) -> list[dict[str, str]]:
+def messages(observation: Observation, task: Goal, feedback: str | None,
+             recent: Sequence[GoalOutcome] = ()) -> list[dict[str, str]]:
     # Revalidate at the provider boundary: mutated model_copy objects cannot smuggle administrator fields.
+    observation = Observation.model_validate(observation.model_dump())
     task = Goal.model_validate(task.model_dump())
-    payload = {"observation": public_state(observation), "task": task.model_dump(exclude={"goal_id"}), "feedback": feedback,
-               "knowledge": None}  # PLAN §5.5: retrieval is conditional, not silently added at connection time
+    recent = [GoalOutcome.model_validate(goal.model_dump()) for goal in recent]
+    payload = {"observation": public_state(observation), "task": task.model_dump(exclude={"goal_id"}),
+               "recent_goals": [goal.model_dump(exclude={"goal_id", "start_tick", "end_tick", "planner_retries"})
+                                for goal in recent],
+               "knowledge": lookup(observation, task, recent, feedback),  # PLAN §5.5, applied by #17
+               "feedback": feedback}
     return [{"role": "system", "content": PROMPT}, {"role": "user", "content": text(payload)}]
 
 
@@ -64,6 +71,7 @@ class LocalPlanner:
         self.config, self.emit = config, emit
         emit("planner_loaded", {"backend": "local_7b", "model": config.model, "version": config.version,
             "files_sha256": manifest["files_sha256"], "prompt_sha256": PROMPT_HASH, "input_rules_sha256": INPUT_HASH,
+            "knowledge_sha256": KNOWLEDGE_HASH,
             "quantization": "nf4_double_quant_bf16", "temperature": 0, "decoding": "greedy", "do_sample": False,
             "max_new_tokens": config.max_new_tokens, "context_limit": 8192,
             "device": torch.cuda.get_device_name(), "torch": torch.__version__, "cuda": torch.version.cuda,
@@ -71,10 +79,11 @@ class LocalPlanner:
             "load_seconds": time.monotonic() - started, "allocated_bytes": torch.cuda.memory_allocated(),
             "peak_allocated_bytes": torch.cuda.max_memory_allocated(), "training": False})
 
-    def __call__(self, observation: Observation, task: Goal, feedback: str | None) -> str:
+    def __call__(self, observation: Observation, task: Goal, feedback: str | None,
+                 recent: Sequence[GoalOutcome] = ()) -> str:
         import torch
 
-        prompt = messages(observation, task, feedback)
+        prompt = messages(observation, task, feedback, recent)
         inputs = self.tokenizer.apply_chat_template(prompt, add_generation_prompt=True, tokenize=True,
             return_dict=True, return_tensors="pt").to(self.model.device)
         length = inputs["input_ids"].shape[-1]
@@ -110,12 +119,14 @@ class AstraPlanner:
         self.config, self.budget_file, self.emit = config, budget_file, emit
         emit("planner_loaded", {"backend": "astra", "provider": config.provider, "model": config.model, "version": config.version,
             "endpoint": config.endpoint, "protocol": "chat_completions", "supported_settings": config.supported_settings,
-            "prompt_sha256": PROMPT_HASH, "input_rules_sha256": INPUT_HASH, "rates_checked_on": config.rates_checked_on,
+            "prompt_sha256": PROMPT_HASH, "input_rules_sha256": INPUT_HASH,
+            "knowledge_sha256": KNOWLEDGE_HASH, "rates_checked_on": config.rates_checked_on,
             "input_usd_per_million": config.input_usd_per_million, "output_usd_per_million": config.output_usd_per_million,
             "max_calls": config.max_calls, "max_usd": config.max_usd, "request_usd_ceiling": config.request_usd_ceiling,
             "approved": config.approved, "access_verified": False})
 
-    def __call__(self, observation: Observation, task: Goal, feedback: str | None) -> str:
+    def __call__(self, observation: Observation, task: Goal, feedback: str | None,
+                 recent: Sequence[GoalOutcome] = ()) -> str:
         from .planner_budget import record_cost, reserve
 
         if not self.config.approved or not self.config.approval_reference:
@@ -123,7 +134,7 @@ class AstraPlanner:
         key = os.environ.get("ASTRA_API_KEY")
         if not key:
             raise failure("permission_denied")
-        prompt = messages(observation, task, feedback)
+        prompt = messages(observation, task, feedback, recent)
         payload = {"model": self.config.model, "messages": prompt,
                    "max_tokens": self.config.max_new_tokens, **self.config.supported_settings}
         request = urllib.request.Request(self.config.endpoint, data=json.dumps(payload, allow_nan=False).encode(),
@@ -176,10 +187,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def load_planner(config: PlannerSettings, config_path: Path, emit: Emit) -> Callable[[Observation, Goal, str | None], str]:
+def load_planner(config: PlannerSettings, config_path: Path, emit: Emit) -> Callable[..., str]:
     if config.backend == "scripted":
         replies = iter(config.outputs)
-        return lambda _observation, _task, _feedback: next(replies, "")
+        return lambda *_: next(replies, "")
     try:
         if config.backend == "local_7b":
             return LocalPlanner(config, (config_path.parent / config.checkpoint).resolve(), emit)

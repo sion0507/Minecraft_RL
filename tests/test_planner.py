@@ -288,3 +288,61 @@ def test_local_context_overflow_fails_loudly_with_its_token_count_and_summary_om
     memory = report["memory"]
     assert memory["shown"] == 256 and memory["cells"] > 400 and memory["omitted"]["stone"] > 0
     assert sum(memory["omitted"].values()) == memory["cells"] - memory["shown"]
+
+
+def _fixture_state() -> Any:
+    from mc_diamond.schema import Observation
+    return Observation.model_validate(json.loads(Path("fixtures/model_episode.json").read_text())["initial"])
+
+
+def test_knowledge_lists_the_task_chain_raw_first_with_held_counts_and_no_world_coordinates() -> None:
+    from mc_diamond.knowledge import lookup
+    from mc_diamond.schema import Goal
+    state = _fixture_state()  # empty inventory, an observed oak_log
+    task = Goal(goal_id="c4", kind="mine_diamond", target="diamond", quantity=1)
+    entries = lookup(state, task, [], None)
+    items = [e["item"] for e in entries]
+    assert items[0] == "oak_log" and items[-1] == "diamond" and len(items) == len(set(items))
+    order = {item: i for i, item in enumerate(items)}
+    for before, after in [("oak_planks", "wooden_pickaxe"), ("wooden_pickaxe", "cobblestone"), ("cobblestone", "stone_pickaxe"),
+                          ("stone_pickaxe", "iron_ore"), ("furnace", "iron_ingot"), ("iron_ingot", "iron_pickaxe")]:
+        assert order[before] < order[after]
+    assert all(e["held"] == 0 for e in entries)
+    pick = next(e for e in entries if e["item"] == "wooden_pickaxe")
+    assert pick["needs"] == {"oak_planks": 3, "stick": 2} and pick["needs_crafting_table"]
+    assert str(state.position[1]) not in json.dumps(entries)
+
+
+def test_knowledge_does_not_expand_what_is_already_held() -> None:
+    from mc_diamond.knowledge import lookup
+    from mc_diamond.schema import Goal
+    state = _fixture_state().model_copy(update={"inventory": {"iron_pickaxe": 1, "birch_log": 2}})
+    task = Goal(goal_id="c4", kind="mine_diamond", target="diamond", quantity=1)
+    assert [(e["item"], e["held"]) for e in lookup(state, task, [], None)] == [("iron_pickaxe", 1), ("diamond", 0)]
+    wood = Goal(goal_id="c4", kind="craft", target="wooden_pickaxe", quantity=1)
+    assert next(e for e in lookup(state, wood, [], None) if e["item"] == "wooden_pickaxe")["needs"]["birch_planks"] == 3
+
+
+def test_planner_input_carries_recent_goals_knowledge_and_ingredient_feedback() -> None:
+    from mc_diamond.goals import Planning
+    from mc_diamond.planner import messages
+    from mc_diamond.schema import Goal, GoalOutcome
+    state = _fixture_state()
+    task = Goal(goal_id="c4", kind="mine_diamond", target="diamond", quantity=1)
+    failed = GoalOutcome(goal_id="c4:1", source="planner", kind="collect", target="oak_log", start_tick=0, end_tick=40,
+                         planner_retries=0, macros=3, failures=3, failure_reasons={"no_path": 3}, completed=False,
+                         end_reason="consecutive_failures", direct={})
+    seen: list[tuple[Any, ...]] = []
+    replies = iter(['{"kind":"craft","target":"stone_pickaxe","quantity":1}', '{"kind":"collect","target":"oak_log","quantity":2}'])
+
+    def ask(observation: Any, goal: Any, feedback: Any, recent: Any) -> str:
+        seen.append((feedback, list(recent)))
+        return next(replies)
+
+    goal, _ = Planning(task, None, ask).decide(state, "consecutive_failures", [failed])
+    assert goal.source == "regenerated" and seen[1][1] == [failed]
+    assert "cobblestone*3 (held 0)" in seen[1][0] and "stick*2 (held 0)" in seen[1][0]
+    payload = json.loads(messages(state, task, seen[1][0], [failed])[1]["content"])
+    assert payload["recent_goals"] == [{"kind": "collect", "target": "oak_log", "source": "planner", "completed": False,
+        "end_reason": "consecutive_failures", "macros": 3, "failures": 3, "failure_reasons": {"no_path": 3}, "direct": {}}]
+    assert [e["item"] for e in payload["knowledge"]][-1] == "diamond"

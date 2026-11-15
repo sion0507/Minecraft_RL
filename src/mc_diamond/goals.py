@@ -7,7 +7,7 @@ candidates (DECISIONS 2026-11-09 #9).
 
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -79,7 +79,11 @@ def _preconditions(goal: Goal, observation: Observation) -> list[str]:
                     raise GoalError("precondition", f"{goal.target} needs a carried or observed crafting_table")
                 return [f"ingredient:{name}*{count * repeats}" for name, count in recipe["ingredients"].items()] + (
                     ["facility:crafting_table"] if recipe["table"] else [])
-        raise GoalError("precondition", f"Carried ingredients cannot craft {goal.quantity} {goal.target}")
+        recipe = max((r for r in RECIPES if r["item"] == goal.target), key=lambda r: sum(
+            min(stock.get(name, 0), count) for name, count in r["ingredients"].items()))
+        repeats = math.ceil(need / recipe["count"])
+        needs = ", ".join(f"{name}*{count * repeats} (held {stock.get(name, 0)})" for name, count in recipe["ingredients"].items())
+        raise GoalError("precondition", f"Carried ingredients cannot craft {goal.quantity} {goal.target}: needs {needs}")
     if goal.kind == "smelt":
         need = goal.quantity - stock.get(goal.target, 0)
         loaded = sum(f.input_count for f in observation.furnaces if f.input_item == "iron_ore") + sum(
@@ -148,7 +152,8 @@ def completed(goal: Goal, start: Observation, step: StepResult, direct: int) -> 
                                                for cell in now.observed_map)))
 
 
-Ask = Callable[[Observation, Goal, str | None], str]  # (observation, task, error feedback) -> raw planner reply
+# (observation, task, error feedback, recent goal outcomes) -> raw planner reply
+Ask = Callable[[Observation, Goal, str | None, Sequence[GoalOutcome]], str]
 
 
 class Planning:
@@ -163,14 +168,15 @@ class Planning:
             if planner.backend != "scripted":
                 raise ValueError("Actual planner backend must be loaded before starting the episode")
             replies = iter(planner.outputs)
-            ask = lambda _observation, _task, _feedback: next(replies, "")
+            ask = lambda *_: next(replies, "")
         self.ask = ask
         self.model: str | None = planner.model if planner else None
         self.version: str | None = planner.version if planner else None
         self.counts = {"planner_initial_requests": 0, "planner_initial_errors": 0, "planner_regeneration_requests": 0,
                        "planner_regeneration_errors": 0, "rule_recoveries": 0, "goal_decisions": 0}
 
-    def decide(self, observation: Observation, trigger: str) -> tuple[Goal, dict[str, object]]:
+    def decide(self, observation: Observation, trigger: str,
+               recent: Sequence[GoalOutcome] = ()) -> tuple[Goal, dict[str, object]]:
         self.counts["goal_decisions"] += 1
         goal_id = f"{self.task.goal_id}:{self.counts['goal_decisions']}"
         requests: list[dict[str, object]] = []
@@ -180,7 +186,7 @@ class Planning:
             feedback: str | None = None
             for kind in ("initial", "regeneration"):
                 self.counts[f"planner_{kind}_requests"] += 1
-                reply = self.ask(observation, self.task, feedback)
+                reply = self.ask(observation, self.task, feedback, recent)
                 try:
                     goal = validate(reply, observation, goal_id, "planner" if kind == "initial" else "regenerated")
                     requests.append({"kind": kind, "reply": reply, "error": None})
