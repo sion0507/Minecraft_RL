@@ -1,5 +1,11 @@
 # 실행 기록
 
+## 2026-11-15 — full 시간 비용 1,200틱당 1, AGENTS.md PDF 규칙 삭제
+
+- 사용자 결정으로 full 보상의 시간 비용을 local과 같은 활성 1,200틱당 1로 바꿨다(`CurriculumConfig.tick_cost`, 이전 이름 `local_tick_cost`). 근거·위험은 DECISIONS 같은 날 절. 별도 실험은 하지 않았다.
+- AGENTS.md의 '이슈 완료 보고서'(PDF 2개) 절을 사용자 요청으로 지웠다. 앞으로 PDF 보고서를 만들지 않는다.
+- mock 검증: `tests/test_curriculum.py`의 보상 단위 시험과 공개 CLI 모의 흐름(full C4 에피소드 합계 0.5−640/1,200)이 새 비율을 확인한다. 실제 Minecraft 실행 없음.
+
 ## 2026-11-15 — #56 게시 완료, #18 [T17] 커리큘럼·local 표 기준값 구현(mock 검증만, 실제 실행 없음)
 
 **#56 게시 상태:** 브랜치 `feat/issue-56-table-baseline`을 origin에 올리고 PR **#60 MERGED**(merge commit `b307389`, 2026-11-15 07:28 KST), **#56 CLOSED**. 종료 댓글에 두 시드의 판정·한계·검증을 남겼다. 로컬 main은 origin/main과 같다(fast-forward). #56 보고서 PDF 2개는 만들지 않았다.

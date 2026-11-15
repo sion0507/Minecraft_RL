@@ -37,8 +37,8 @@ class CurriculumConfig(Contract):
     full_decisions: Positive = 15000
     full_warmup_rollouts: Count = 2  # full critic only: 256 decisions at rollout 128
     table_rate: float = Field(default=.02, ge=0, le=1)  # local baseline: weight of the newest return in a table cell
-    # User decision 2026-11-15 (#57): 1 per 1,200 active local ticks, one task reward per game minute. None: PLAN 8.1.
-    local_tick_cost: float | None = Field(default=1 / 1200, ge=0)
+    # User decisions 2026-11-15 (#57): 1 per 1,200 active ticks, local and full alike. None: PLAN 8.1's old rates.
+    tick_cost: float | None = Field(default=1 / 1200, ge=0)
     diagnostic_runs: Positive = 5  # G1-G3 each at the end of local, then one C4 connection run
     ppo: PPOConfig = Field(default_factory=PPOConfig)
     model: ModelConfig = Field(default_factory=ModelConfig)
@@ -150,7 +150,7 @@ def train(path: Path, output: Path) -> int:
 
         # Local: the return table is the baseline, so the actor learns from the first rollout of every task.
         learner = EpisodeLearner(model, config.ppo, config.model.seed, flush_on_finish=False, table_rate=config.table_rate)
-        learner.tick_cost = config.local_tick_cost
+        learner.tick_cost = config.tick_cost
         counts: dict[str, int] = dict.fromkeys(TASKS, 0)
         recent: dict[str, list[bool]] = {task: [] for task in TASKS}
         per_task = {task: {"decisions": 0, "episodes": 0, "successes": 0, "actor_transitions": 0, "forced_decisions": 0}
@@ -222,6 +222,7 @@ def train(path: Path, output: Path) -> int:
         learner = EpisodeLearner(model, config.ppo, config.model.seed + 1, flush_on_finish=False,
                                  critic_warmup=config.full_warmup_rollouts)
         learner.ppo.optimizer.load_state_dict(optimizer)  # one optimizer through both phases: the actor is shared
+        learner.tick_cost = config.tick_cost
         warmup = config.full_warmup_rollouts * config.ppo.rollout
         full: dict[str, Any] = {"decisions": 0, "warmup_decisions": warmup, "actor_decisions": config.full_decisions - warmup,
                                 "episodes": 0, "successes": 0, "updates": learner.update_reports}

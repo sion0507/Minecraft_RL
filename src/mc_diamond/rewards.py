@@ -34,8 +34,8 @@ class RewardLedger:
         if not math.isfinite(discovery_reward) or discovery_reward < 0:
             raise ValueError("Discovery reward must be finite and nonnegative")
         self.discovery_reward = discovery_reward
-        # A price per active local tick (#57; main training since 2026-11-15, #18). None keeps PLAN 8.1's -0.1 over the
-        # whole local budget. Full always keeps PLAN 8.1's 0.001 per active second.
+        # A price per active tick (#57; main training local and full since 2026-11-15, #18). None keeps PLAN 8.1's old
+        # rates: -0.1 over the whole local budget, 0.001 per active full second.
         if tick_cost is not None and (not math.isfinite(tick_cost) or tick_cost < 0):
             raise ValueError("Tick cost must be finite and nonnegative")
         self.tick_cost = tick_cost
@@ -64,7 +64,7 @@ class RewardLedger:
         eligible = self.goal_eligible.setdefault(goal.goal_id,
             goal.kind not in COMPLETION_EVENT or before.inventory.get(goal.target, 0) < goal.quantity)
         rate = -.1 / self.max_ticks if self.objective == "local" else -.001 / 20
-        if self.tick_cost is not None and self.objective == "local":
+        if self.tick_cost is not None:
             rate = -self.tick_cost
         components = {"time": rate * n}
         events = []

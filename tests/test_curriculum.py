@@ -118,8 +118,8 @@ def test_diamond_search_cells_split_on_a_visible_ore_and_a_zone_goal_has_one_cel
     assert baseline_cell(replace(state, goal=zone)) == ("g3", 0., 4)
 
 
-def test_local_time_cost_prices_main_training_ticks_and_full_keeps_its_plan_rate() -> None:
-    """User decision 2026-11-15: 1 per 1,200 active ticks on local tasks (#57), without the pilot's shaped rewards."""
+def test_time_cost_prices_main_training_ticks_on_local_and_full() -> None:
+    """User decisions 2026-11-15: 1 per 1,200 active ticks (#57) on local and full, without the pilot's shaped rewards."""
     from mc_diamond.rewards import RewardLedger
     from mc_diamond.schema import Goal
     from test_learning import observation, step
@@ -128,9 +128,11 @@ def test_local_time_cost_prices_main_training_ticks_and_full_keeps_its_plan_rate
     priced = RewardLedger(local, tick_cost=1 / 1200).compute(local, wood, step(local, 120), goal_completed=False)
     assert priced.components == {"time": pytest.approx(-.1)}  # 120 ticks; no collect or approach reward outside pilots
     full = observation(objective_kind="full", remaining_ticks=36000)
-    kept = RewardLedger(full, tick_cost=1 / 1200).compute(full, wood, step(full, 120), goal_completed=False)
-    assert kept.components == {"time": pytest.approx(-.006)}  # PLAN 8.1: 0.001 per active second
-    assert settings().local_tick_cost == pytest.approx(1 / 1200) and settings(local_tick_cost=None).local_tick_cost is None
+    assert RewardLedger(full, tick_cost=1 / 1200).compute(full, wood, step(full, 120), goal_completed=False).components \
+        == {"time": pytest.approx(-.1)}
+    old = RewardLedger(full).compute(full, wood, step(full, 120), goal_completed=False)
+    assert old.components == {"time": pytest.approx(-.006)}  # None: PLAN 8.1's old 0.001 per active second
+    assert settings().tick_cost == pytest.approx(1 / 1200) and settings(tick_cost=None).tick_cost is None
 
 
 def write_task(directory: Path, name: str, *, objective: str = "local", succeeds: bool = True,
@@ -221,6 +223,9 @@ def test_public_train_runs_local_blocks_the_connection_diagnostic_and_full_warmu
     assert len({r["seed"] for r in runs if r["task"] == "G1"}) == 5
     # Full: the first two rollouts train the full critic only, then the actor learns on the rest.
     assert (full["decisions"], full["warmup_decisions"], full["actor_decisions"]) == (96, 32, 64)
+    # The same price on full (user decision 2026-11-15): C4's mock goal pays +0.5 and its 640 ticks cost 640/1,200.
+    totals = [e["reward_total"] for e in summary["episodes"] if e["phase"] == "full"]
+    assert totals == [pytest.approx(.5 - 640 / 1200)] * len(totals) and totals
     reports = full["updates"]
     assert len(reports) == 6 and [r["config"]["critic_only"] for r in reports] == [True, True, False, False, False, False]
     assert all(r["actor_transitions"] == 0 and not r["choice_changed"] and r["critic_changed"] for r in reports[:2])
