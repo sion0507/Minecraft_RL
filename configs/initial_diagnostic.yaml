@@ -1,0 +1,14 @@
+# #16 initial A/J diagnostic: the short C4 runs, the six saved action states, the six planner states for #17,
+# and reward links over earlier real smoke traces (Git-excluded artifacts; a missing file stops the command).
+c4: initial_c4.yaml
+resets:  # these four action states are task reset states, saved before any A/J output exists
+  initial_resource: curriculum/g1.yaml
+  iron: curriculum/g2.yaml
+  descent: curriculum/g3.yaml
+  exploration: curriculum/g4.yaml
+pre_g4: ../runs/issue-16/pre-g4  # diagnose-g4 output: fallback traces for the crafting/retry states
+linkage:
+  - ../artifacts/issue-36/human/g2-2.jsonl            # G2 natural iron (human-selected candidates)
+  - ../artifacts/issue-54/t05-final/production.jsonl  # crafting and smelting to the iron pickaxe
+  - ../artifacts/issue-44/real-1/t06-retry/g3.jsonl   # G3 descent to the safe band
+  - ../artifacts/issue-36/human/g4-2.jsonl            # G4 natural diamond (human-selected candidates)
