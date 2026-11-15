@@ -1,5 +1,19 @@
 # 실행 기록
 
+## 2026-11-15 — #16 [T15] 사전 G4·초기 A/J 진단 실제 실행 완료(개발 진단)
+
+**구현:** `src/mc_diamond/initial_diagnostics.py`, CLI `diagnose-g4 --phase pretrain`·`diagnose-initial --groups A,J`, 설정 `configs/g4_pretrain.yaml`·`initial_c4.yaml`·`initial_diagnostic.yaml`. 실제 trace에서 결정 단위 입력(관측·목표·저장 후보·최근 실패)을 다시 읽고, 같은 GoalRegistry·RewardLedger로 사건→완료→보상을 재생한다. 고정 규칙은 DECISIONS 같은 날 #16 절(실행 전 기록). mock 테스트 `tests/test_initial_diagnostics.py` 3개.
+
+**실제 실행(정지 인증, mock 없음):** 결과·표는 `docs/results/issue-16.md`, 원시 자료는 `runs/issue-16/`(Git 제외).
+- 사전 G4 2회: 둘 다 3,600틱 소진·오류 0·다이아 관측 0, 2회차 자연 철광석 7. 초기 actor는 거의 균등 선택. `cell_unobserved` 1틱 정지가 `failed` 사건 없이 같은 후보로 반복 제시·선택됨(미수정, bridge 변경 시 시계 재인증 필요).
+- A/J 단축 C4: 둘 다 6,000틱 소진·오류 0. 7B 계획기가 빈 인벤토리에서 조약돌→돌 곡괭이만 반복 제시해 A 66/66·J 44/45 최초 오류, 대부분 규칙 복구 explore. A 진행 0, J 원목 16(유효 원목 목표 3개 구간). 원인은 계획기 지식·순서 오류로 분류해 #17에 넘긴다. 계획기 학습은 시작하지 않았다.
+- 6상태: 행동 선택 4/6(G1–G4 reset) A·J 응답 저장, 제작·재시도 미확보. 계획기 상태 2/6(초기 자원·제작) 저장, 나머지 4 미확보.
+- 보상 연결: 이전 실제 smoke(G2 철·제작/제련·하강·G4 다이아)와 이번 trace 모두 미연결 0. 실행 뒤 full의 같은 의미 목표 미지급을 미연결로 센 집계 오류를 고쳐 `runs/issue-16/rewards-replay.json`으로 재생(게임 재실행 없음).
+- 초기 actor: Choice head는 공개 가중치와 같고 전후 동일. critic 초기화가 seed 없이 두 실행에서 달랐다(선택 무관). 이후 `model.seed`로 고정하도록 수정.
+- Jev: 84요청 US$0.0262, ledger 합계 US$0.0354/US$10.
+
+**미실행·남은 것:** F 단축 C4(추가하지 않음), 미확보 상태 보충, `cell_unobserved` 수정 여부(사용자 결정), push·PR·#16 종료.
+
 ## 2026-11-15 — full 시간 비용 1,200틱당 1, AGENTS.md PDF 규칙 삭제
 
 - 사용자 결정으로 full 보상의 시간 비용을 local과 같은 활성 1,200틱당 1로 바꿨다(`CurriculumConfig.tick_cost`, 이전 이름 `local_tick_cost`). 근거·위험은 DECISIONS 같은 날 절. 별도 실험은 하지 않았다.

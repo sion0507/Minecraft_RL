@@ -1,0 +1,9 @@
+# #16 pre-G4 (PLAN §7.2): fixed G4 snapshot + iron pickaxe, fixed diamond goal, no 7B, initial actor sampling.
+# 3 active minutes (3,600 ticks) per run, 15 real minutes; run i uses seed 16000+i. A diamond is not required.
+backend: rpc
+command: [node, bridge/minecraft.js, --task, G4, --budget-ticks, "3600"]
+rpc_timeout_seconds: 180.0
+max_decisions: 3600
+wall_limit_seconds: 900.0
+goal: {goal_id: g4-diamond, kind: mine_diamond, target: diamond, quantity: 1}
+model: {checkpoint: ../checkpoints/nanojev, mode: sampling, seed: 16000}

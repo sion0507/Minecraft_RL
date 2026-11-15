@@ -1,0 +1,12 @@
+# #16 short C4 for A and J (PLAN §7.3): same C4 snapshot, common 7B planner and candidates; 5 active minutes
+# (6,000 ticks), 20 real minutes. A = initial NanoJev sampling (seed below), J = Jev sampling (temperature 1).
+# reserve_usd 9.0 stops this diagnostic once the whole Jev ledger would pass US$1 of the US$10 cap.
+backend: rpc
+command: [node, bridge/minecraft.js, --task, C4, --budget-ticks, "6000"]
+rpc_timeout_seconds: 180.0
+max_decisions: 6000
+wall_limit_seconds: 1200.0
+goal: {goal_id: c4-diamond, kind: mine_diamond, target: diamond, quantity: 1}
+planner: {backend: local_7b, checkpoint: ../checkpoints/qwen2.5-7b, max_new_tokens: 256}
+model: {checkpoint: ../checkpoints/nanojev, mode: sampling, seed: 16100}
+jev: {model: typesafe/jev-1.13, mode: sampling, seed: 16100, cap_usd: 10.0, reserve_usd: 9.0}

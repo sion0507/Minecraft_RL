@@ -41,7 +41,8 @@ def human_select(observation: Observation, _goal: Goal, saved: CandidateSet, _fa
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mc-diamond")
     parser.add_argument("command", choices=["doctor", "smoke-episode", "smoke-movement", "smoke-macros", "verify-clock", "prepare-world",
-                                            "audit-information", "evaluate", "smoke-model", "smoke-planner", "smoke-ppo", "smoke-jev", "pilot-wood", "pilot-signal", "train"])
+                                            "audit-information", "evaluate", "smoke-model", "smoke-planner", "smoke-ppo", "smoke-jev", "pilot-wood", "pilot-signal", "train",
+                                            "diagnose-g4", "diagnose-initial"])
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("runs/wood-pilot"))
     parser.add_argument("--correction-reason")
@@ -58,14 +59,24 @@ def main() -> int:
                         help="human = operator picks candidates (#36 feasibility diagnostic, no wall limit); rule = selector S")
     parser.add_argument("--groups", default="A,B,J,F,S", help="evaluate: comma-separated groups of the planned slots to run")
     parser.add_argument("--task", default="C4,G4", help="evaluate: C4, G4 or both")
+    parser.add_argument("--phase", choices=["pretrain"], help="diagnose-g4: pretrain = initial actor, 2 short runs (PLAN 7.2)")
     args = parser.parse_args()
     if args.command!="pilot-signal" and (args.initial_evaluation_reference is not None or args.signal_exception_reason is not None):
         parser.error("Initial signal exceptions apply only to pilot-signal")
+    if args.phase is not None and args.command != "diagnose-g4":
+        parser.error("--phase applies only to diagnose-g4")
     if args.command == "prepare-world" and args.start is None and args.g4 is None:
         parser.error("prepare-world requires --start X Y Z or --g4 X Y Z")
     try:
         if args.command == "evaluate":
             return evaluation.main(args.config, args.groups, args.task, emit)
+        if args.command in {"diagnose-g4", "diagnose-initial"}:
+            if "--output" not in sys.argv or (args.command == "diagnose-g4" and args.phase != "pretrain"):
+                raise ValueError("diagnose-g4 needs --phase pretrain; both need --output (a new directory)")
+            from . import initial_diagnostics
+            if args.command == "diagnose-g4":
+                return initial_diagnostics.diagnose_g4(args.config, args.output)
+            return initial_diagnostics.diagnose_initial(args.config, args.output, set(args.groups.split(",")))
         if args.command == "train":
             if "--output" not in sys.argv:
                 raise ValueError("train requires --output: a new directory for traces, heads and summary.json")
