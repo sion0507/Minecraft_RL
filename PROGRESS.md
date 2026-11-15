@@ -1,5 +1,35 @@
 # 실행 기록
 
+## 2026-11-15 — #56 게시 완료, #18 [T17] 커리큘럼·local 표 기준값 구현(mock 검증만, 실제 실행 없음)
+
+**#56 게시 상태:** 브랜치 `feat/issue-56-table-baseline`을 origin에 올리고 PR **#60 MERGED**(merge commit `b307389`, 2026-11-15 07:28 KST), **#56 CLOSED**. 종료 댓글에 두 시드의 판정·한계·검증을 남겼다. 로컬 main은 origin/main과 같다(fast-forward). #56 보고서 PDF 2개는 만들지 않았다.
+
+**#18 작업 위치:** main `b307389`에서 만든 새 브랜치 `feat/issue-18-curriculum`. 아래 구현은 **미커밋**이고 push·PR·병합·#18 종료는 하지 않았다. 기준은 #18 본문·댓글과 PLAN §6.1–6.2·§8.2–8.3·§11.3, 2026-11-15 사용자 결정이다. 구현 선택은 DECISIONS 같은 날 #18 절.
+
+**구현:**
+- `src/mc_diamond/learning.py`: 표 기준값(`baseline_cell`·`ReturnTable`)을 파일럿 학습기에서 옮겨 `EpisodeLearner(table_rate=...)`가 local 어드밴티지에 쓴다. 지난 결정은 칸·보상·할인·연결만 남긴다. 다이아 과제도 지도에서 대상 광석을 읽는다. `returns_to_end`를 파일럿의 `mc_returns`와 같이 쓴다.
+- `src/mc_diamond/curriculum.py`: `CurriculumConfig`, 블록 배정 `next_task`(처음 1,000씩 → G4 최소량 → 미표본 → 최근 20개 실패율, 동률 G1→G4), local 종료 연결 진단(G1–G3 각 5회+C4 1회, 서버 오류 1회 재시도)과 진행/보류 판단, full critic-only 워밍업과 확인, `summary.json`.
+- `mc-diamond train --config ... --output ...` 명령. 실제(rpc) 과제는 고정 과제인지 검사한 뒤 experiment lock(#20)이 없다는 이유로 거절한다. 과제 정의 `configs/curriculum.yaml`, `configs/curriculum/{g1,g2,g3,g4,c4}.yaml`.
+- `exp.run_one`에 계획기 전달과 에피소드별 actor 전이 수를 더했다. 파일럿 `SignalLearner`의 학습 방식은 그대로다.
+- 문서: PLAN §6.1·§8.2에 2026-11-15 결정 주석(이전 문장은 이력으로 보존), GLOSSARY에 표 기준값, README에 본 학습 커리큘럼 절. GitHub #18의 넷째 수락 기준을 표 기준값으로 바꾸고 댓글을 남겼다.
+
+**mock/개발 검증(실제 Minecraft 아님):**
+- 새 `tests/test_curriculum.py` 8개 통과: 배정 규칙과 창 20개, G4 최소량이 끝까지 채워지는 15,000결정 배분 예(G1 7,000·G2 1,000·G3 1,000·G4 6,000), 기본 예산(256결정 워밍업·14,744 actor 결정), 본 학습 학습기의 표 기준값 수치 예, 다이아·하강 목표의 칸, 공개 CLI의 모의 전체 흐름, 진단 오류의 재시도와 보류, 실제 과제 거절.
+- 공개 CLI 모의 전체 흐름(tiny 모델, local 256·블록 32·G4 최소 96·full 96·rollout 16): 블록 G1·G2·G3·G4(first) → G2·G2(failure_rate) → G4·G4(g4_minimum), local 갱신 16회 모두 표 기준값·actor 학습, 진단 16회(G2 0/5여도 proceed), full 갱신 6회 중 첫 2회 critic만(Choice 불변·critic 변화), local critic·본체 불변.
+- 전체 pytest **362개 통과(240.30초)**, strict `mypy .` **59파일 통과**, `git diff --check` 통과. 전체 pytest는 기본 예산 단언 한 줄과 optimizer 이어받기 한 줄을 넣기 전에 돌았고, 그 뒤 `tests/test_curriculum.py` 8개와 mypy를 다시 돌려 통과했다.
+- **공개 NanoJev(GPU)+모의 과제 수동 실행:** `mc-diamond train`을 하위 프로세스로 실행해 exit 0·phase completed·40.7초. 블록·진단·워밍업 결과가 위 tiny 모델 실행과 같고 본체 불변이다. 모의 backend라 게임 물리·학습 효과의 근거가 아니다.
+
+**미실행·미검증:**
+- 실제 Minecraft에서의 local/full 학습, 연결 진단, 7B 계획기와 NanoJev의 동시 GPU 적재. 정식 본 학습은 #21이다.
+- 표 기준값의 #54 이후 후보·G2–G4 긴 과제에서의 효과. G3는 칸이 하나, G4는 광석을 보기 전까지 칸이 하나다.
+- 자연 도달 스냅샷 수집(PLAN §8.2). #18 수락 기준에 없어 구현하지 않았다. 연결 진단의 C4 실행 기록(하위 목표·획득·제작)만 남는다.
+- 독립 Standards/Spec 검토와 보고서 PDF는 사용자 결정으로 하지 않는다.
+- local 시간 비용의 실제 효과. 과제 상한까지의 비용(G1 −3 … G4 −15)이 사망 −1보다 커지는 위험은 #21에서 사망 수로 확인한다.
+
+**사용자 결정(같은 날 후속):** #18 커밋·push·PR·병합·종료 승인. local 시간 비용(활성 1,200틱당 1) 본 학습 채택: `CurriculumConfig.local_tick_cost`, `RewardLedger`가 파일럿 보상 없이 local에 적용(실패→통과 테스트 2개), full은 PLAN §8.1 유지. PDF 보고서는 앞으로 만들지 않는다. 독립 코드 검토는 하지 않는다. 시간 비용 반영 뒤 최종 tree에서 전체 pytest **363개 통과(239.06초)**, strict `mypy .` 59파일 통과. 이 상태로 커밋·push·PR·병합한다. PR 번호·merge SHA는 GitHub #18 종료 댓글과 PR에 있다.
+
+**다음 작업:** #19(에피소드 경계 복구, #18 뒤)와 #16(사전 G4·A/J 진단, 실제 게임·Jev 필요)이 착수 가능하다. #20은 #17·#19 뒤다.
+
 ## 2026-11-15 — #56 실험 2(시드 11015) 완료: 두 시드의 판정이 같아 사전 등록 기준으로 재현됨
 
 **실제 실행:** 재실행 01:09:14–07:18:45 KST, 코드 668449e(src/configs/bridge dirty 0), 실제 Minecraft 정지 인증·공개 NanoJev, mock 없음. 학습 3,072결정·갱신 24회·5.45시간(학습 에피소드 128개 중 126개 성공, 실패는 3,600틱 소진 1개와 결정 상한 도달 1개), 고정 상태 185개 점검, 추가 20회 평가 0.60시간. 학습·평가 summary의 error는 None이고 서버 오류는 없다.

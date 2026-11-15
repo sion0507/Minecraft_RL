@@ -1,0 +1,6 @@
+# PLAN §8.2 task G1: the bridge's own start snapshot and active-tick limit; the goal is fixed.
+backend: rpc
+command: [node, bridge/minecraft.js, --task, G1]
+rpc_timeout_seconds: 180.0
+max_decisions: 3600
+goal: {goal_id: g1-logs, kind: collect, target: oak_log, quantity: 4}

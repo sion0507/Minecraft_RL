@@ -1,3 +1,13 @@
+# #18 T17 구현 완료(미커밋), 사용자 확인 대기 (2026-11-15)
+
+브랜치 `feat/issue-18-curriculum`(main b307389 기준), 변경은 전부 미커밋이다. push·PR·병합·#18 종료는 사용자가 요청하지 않았다. #56은 PR #60 병합·종료까지 끝났다. PROGRESS 최상단 절과 DECISIONS 2026-11-15 #18 절을 먼저 읽는다.
+
+구현: `learning.py`의 local 표 기준값(`EpisodeLearner(table_rate=...)`), `curriculum.py`(블록 배정·연결 진단·full 워밍업), `mc-diamond train`, `configs/curriculum*.yaml`, `tests/test_curriculum.py`. 전체 pytest 362개·strict mypy 59파일 통과, 공개 NanoJev+모의 과제 수동 실행 exit 0. 실제 Minecraft 실행은 없고 `train`은 lock(#20) 전까지 rpc 과제를 거절한다. 테스트는 `PATH=$PWD/.venv/bin:$PATH python -m pytest`로 돌린다(PATH에 venv가 없으면 `mc-diamond`를 못 찾는다).
+
+남은 사용자 결정: #18 게시, 시간 비용의 본 학습 채택, #56·#18 보고서 PDF. 실험 원시 자료는 worktree `Minecraft_learning-t14d/artifacts/exp/`에 있다(Git 제외, worktree와 브랜치는 그대로 둠).
+
+아래는 이전 기록이다.
+
 # #56 T14D 완료, 다음은 #18 (2026-11-15)
 
 #56 실험 2(시드 11015) 재실행이 07:18 KST에 끝났다. 두 시드 모두 (가) 통과·(나) 불통과·(다) 차이 미확인이라 사전 등록 기준으로 재현됨이다. 수치와 한계는 `docs/results/issue-56.md`, 실행·검산 기록은 PROGRESS 최상단 두 절을 먼저 읽는다. 실험 원시 자료는 worktree `Minecraft_learning-t14d/artifacts/exp/`에 있고 Git에 넣지 않는다.

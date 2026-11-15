@@ -16,7 +16,7 @@ import shutil
 import torch
 
 from .episode import emit
-from .learning import EpisodeLearner, State, Transition
+from .learning import Cell, EpisodeLearner, ReturnTable, State, Transition, baseline_cell
 from .nanojev import NanoJevAdapter
 from .schema import CandidateSet, EpisodeConfig, Goal, ModelConfig, Observation, PPOConfig
 from .signal_diagnostics import (critic_metrics, fixed_metrics, mc_returns, fixed_states, signal_gate, verdict, divergence,
@@ -26,43 +26,6 @@ from .evaluation import reset_state
 from .model_input import INPUT_HASH, choice_input
 from .nanojev import REVISION, WEIGHTS_SHA256
 from .rpc import EpisodeError
-from .rule_selector import BLOCK
-
-
-STAGES=("Mine ","Approach exposed","Walk toward exposed","Walk toward remembered")
-Cell=tuple[str,float,int]
-
-
-def baseline_cell(state: State) -> Cell:
-    """#56: (sub-goal, share of the target already held, stage: what the candidates offer), as tools/exp/critic_inputs.py."""
-    goal,observation=state.goal,state.observation
-    block=BLOCK.get(goal.target,goal.target)
-    targets=[c for c in observation.observed_map if c.block==block] if goal.kind=="collect" else []
-    texts=[c.description for c in state.candidates.candidates]
-    stage=next((i for i,start in enumerate(STAGES) if any(t.startswith(start) for t in texts)),
-               2 if any(c.visible for c in targets) else 3 if targets else 4)
-    return goal.goal_id,round(min(1.,observation.inventory.get(goal.target,0)/goal.quantity),2),stage
-
-
-class ReturnTable:
-    """#56: moving-average return per cell; a cell with few samples reads its sub-goal's average, an unseen sub-goal 0."""
-    minimum=5  # as the offline table
-
-    def __init__(self, rate: float) -> None:
-        if not 0<=rate<=1:
-            raise ValueError("The table rate is the weight of the newest return: 0 to 1")
-        self.rate=rate
-        self.means: dict[Cell | str,tuple[float,int]]={}
-
-    def add(self, cell: Cell, value: float) -> None:
-        for key in (cell,cell[0]):
-            mean,count=self.means.get(key,(0.,0))
-            # A plain mean until 1/rate samples, then the newest returns weigh more: the policy that earned them changes.
-            self.means[key]=(mean+(value-mean)*max(1/(count+1),self.rate),count+1)
-
-    def value(self, cell: Cell) -> float:
-        mean,count=self.means.get(cell,(0.,0))
-        return mean if count>=self.minimum else self.means.get(cell[0],(0.,0))[0]
 
 
 class SignalLearner(EpisodeLearner):

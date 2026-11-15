@@ -13,6 +13,7 @@ from .nanojev import NanoJevAdapter, parameter_hash
 from .episode import emit, forced_wait_candidate
 from .model_input import choice_input
 from .rewards import RewardLedger
+from .rule_selector import BLOCK
 from .schema import CandidateSet, EpisodeConfig, Goal, Observation, PPOConfig, SelectionResult, StepResult
 from .selectors import result
 
@@ -93,6 +94,79 @@ def advantages(rows: list[Transition], gae_lambda: float = .95) -> tuple[list[fl
             delta = row.reward + row.discount * row.bootstrap * row.next_value - row.old_value
             result[index] = delta + row.discount * gae_lambda * (result[index + 1] if masks[index] else 0.)
     return result, [adv + row.old_value if row.valid else 0. for row, adv in zip(rows, result)]
+
+
+def returns_to_end(steps: Sequence[tuple[float, float, bool, bool]]) -> list[float | None]:
+    """(reward, discount, ends, linked to the next decision) -> discounted return to the end of the trace.
+
+    None while the trace is still open, cut or invalid: such a decision has no finished return."""
+    targets: list[float | None] = [None] * len(steps)
+    for i in range(len(steps) - 1, -1, -1):
+        reward, discount, ends, linked = steps[i]
+        if ends:
+            targets[i] = reward
+        elif linked and i + 1 < len(steps):
+            following = targets[i + 1]
+            if following is not None:
+                targets[i] = reward + discount * following
+    return targets
+
+
+def mc_returns(rows: list[Transition]) -> list[float | None]:
+    return returns_to_end([(row.reward, row.discount, row.valid and not row.bootstrap, linked)
+                           for row, linked in zip(rows, trace_masks(rows))])
+
+
+STAGES = ("Mine ", "Approach exposed", "Walk toward exposed", "Walk toward remembered")
+Cell = tuple[str, float, int]
+
+
+def baseline_cell(state: State) -> Cell:
+    """#56: (goal, share of the target already held, stage: what the candidates offer), as tools/exp/critic_inputs.py.
+
+    #18: the diamond task reads its ore from the map as collect goals do. The #54 candidates (pillar, steps, dig toward
+    a visible target, recovery) name no stage of their own: a visible target is stage 2 with or without a walking path.
+    A goal without an item target (descend) has the one cell (goal, 0, 4)."""
+    goal, observation = state.goal, state.observation
+    block = BLOCK.get(goal.target, goal.target)
+    targets = [c for c in observation.observed_map if c.block == block] if goal.kind in {"collect", "mine_diamond"} else []
+    texts = [c.description for c in state.candidates.candidates]
+    stage = next((i for i, start in enumerate(STAGES) if any(t.startswith(start) for t in texts)),
+                 2 if any(c.visible for c in targets) else 3 if targets else 4)
+    return goal.goal_id, round(min(1., observation.inventory.get(goal.target, 0) / goal.quantity), 2), stage
+
+
+class ReturnTable:
+    """#56: moving-average return per cell; a cell with few samples reads its goal's average, an unseen goal 0."""
+    minimum = 5  # as the offline table
+
+    def __init__(self, rate: float) -> None:
+        if not 0 <= rate <= 1:
+            raise ValueError("The table rate is the weight of the newest return: 0 to 1")
+        self.rate = rate
+        self.means: dict[Cell | str, tuple[float, int]] = {}
+
+    def add(self, cell: Cell, value: float) -> None:
+        for key in (cell, cell[0]):
+            mean, count = self.means.get(key, (0., 0))
+            # A plain mean until 1/rate samples, then the newest returns weigh more: the policy that earned them changes.
+            self.means[key] = (mean + (value - mean) * max(1 / (count + 1), self.rate), count + 1)
+
+    def value(self, cell: Cell) -> float:
+        mean, count = self.means.get(cell, (0., 0))
+        return mean if count >= self.minimum else self.means.get(cell[0], (0., 0))[0]
+
+
+@dataclass
+class Past:
+    """What a learned local decision leaves for the table: no features, so 15,000 of them stay small."""
+    cell: Cell
+    value: float  # the table's value when the decision was learned
+    reward: float
+    discount: float
+    ends: bool
+    linked: bool = False  # to the next decision; known once that decision arrives
+    scored: bool = False
 
 
 class PPO:
@@ -185,7 +259,8 @@ class PPO:
 
 class EpisodeLearner:
     def __init__(self, model: NanoJevAdapter, config: PPOConfig, seed: int, *, flush_on_finish: bool = True,
-                 critic_warmup: int = 0, discovery_reward: float = 0., pilot_signal: bool = False) -> None:
+                 critic_warmup: int = 0, discovery_reward: float = 0., pilot_signal: bool = False,
+                 table_rate: float | None = None) -> None:
         # The first `critic_warmup` rollouts train the value head only: the new critic's first targets are far off.
         self.model, self.actor_config, self.critic_warmup = model, config, critic_warmup
         self.config = config.model_copy(update={"critic_only": True}) if critic_warmup else config
@@ -200,8 +275,13 @@ class EpisodeLearner:
         self.flush_on_finish = flush_on_finish
         self.discovery_reward = discovery_reward
         self.pilot_signal = pilot_signal
-        self.tick_cost: float | None = None  # pilot option, set by the experiment runner per task
+        self.tick_cost: float | None = None  # local price per active tick, set by the runner (None: PLAN 8.1)
         self.update_reports: list[dict[str, Any]] = []
+        # #18 (user decision 2026-11-15): local advantages subtract the return table instead of the local critic.
+        # The local head still fits those returns but nothing reads it. Full rollouts need a learner without a table.
+        self.table_rate = table_rate
+        self.past: list[Past] = []
+        self.last: Transition | None = None
 
     @property
     def needs_bootstrap(self) -> bool:
@@ -287,9 +367,41 @@ class EpisodeLearner:
                 "goal": row.next_state.goal.model_dump(mode="json"),
                 "candidates": row.next_state.candidates.model_dump(mode="json")}})
 
+    def rebase(self) -> list[list[Any]]:
+        """Local rows read the table built from returns that ended before this rollout; returns that end now are listed."""
+        if any(row.state.observation.objective_kind != "local" for row in self.rows):
+            raise ValueError("The return table is the local baseline only")
+        assert self.table_rate is not None
+        table = ReturnTable(self.table_rate)
+        for past, known in zip(self.past, returns_to_end([(p.reward, p.discount, p.ends, p.linked) for p in self.past])):
+            if known is not None:
+                table.add(past.cell, known)
+        cells = [baseline_cell(row.state) for row in self.rows]
+        self.rows[:] = [replace(row, old_value=table.value(cell),
+                                next_value=table.value(baseline_cell(row.next_state)) if row.next_state else 0.)
+                        for row, cell in zip(self.rows, cells)]
+        masks = trace_masks(([self.last] if self.last else []) + self.rows)
+        if self.last:
+            self.past[-1].linked = masks.pop(0)
+        self.past.extend(Past(cell, row.old_value, row.reward, row.discount, row.valid and not row.bootstrap, linked)
+                         for row, cell, linked in zip(self.rows, cells, masks))
+        self.last = replace(self.rows[-1], next_state=None)
+        fresh = [(p, known) for p, known in zip(self.past, returns_to_end(
+            [(p.reward, p.discount, p.ends, p.linked) for p in self.past])) if known is not None and not p.scored]
+        for past, _ in fresh:
+            past.scored = True
+        return [[past.cell[0], past.value, known] for past, known in fresh]
+
     def update(self) -> None:
         if self.rows:
-            report = self.ppo.update(self.rows)
+            if self.table_rate is None:
+                report = self.ppo.update(self.rows)
+            else:
+                value_rows = self.rebase()
+                # The return to the task's end minus the table: lambda 1, as the #56 runs.
+                self.ppo.config = self.config.model_copy(update={"gae_lambda": 1.})
+                report = {**self.ppo.update(self.rows), "baseline": "table", "value_rows": value_rows}
+                self.ppo.config = self.config
             self.update_reports.append(report)
             self.updates += bool(report["valid_transitions"])
             if self.updates >= self.critic_warmup:

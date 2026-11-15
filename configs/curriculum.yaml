@@ -1,0 +1,10 @@
+# Main training curriculum (PLAN §8.2-8.3): local 15,000 decisions over G1-G4, the local-end diagnostic, full 15,000.
+# Budgets, block sizes, the G4 minimum and PPO values are the schema defaults (src/mc_diamond/curriculum.py).
+# These are the actual tasks: `mc-diamond train` refuses them until the experiment lock (#20); #21 runs them.
+tasks:
+  G1: curriculum/g1.yaml
+  G2: curriculum/g2.yaml
+  G3: curriculum/g3.yaml
+  G4: curriculum/g4.yaml
+full: curriculum/c4.yaml
+model: {checkpoint: ../checkpoints/nanojev, mode: sampling, seed: 11}

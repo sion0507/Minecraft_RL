@@ -41,7 +41,7 @@ def human_select(observation: Observation, _goal: Goal, saved: CandidateSet, _fa
 def main() -> int:
     parser = argparse.ArgumentParser(prog="mc-diamond")
     parser.add_argument("command", choices=["doctor", "smoke-episode", "smoke-movement", "smoke-macros", "verify-clock", "prepare-world",
-                                            "audit-information", "evaluate", "smoke-model", "smoke-planner", "smoke-ppo", "smoke-jev", "pilot-wood", "pilot-signal"])
+                                            "audit-information", "evaluate", "smoke-model", "smoke-planner", "smoke-ppo", "smoke-jev", "pilot-wood", "pilot-signal", "train"])
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("runs/wood-pilot"))
     parser.add_argument("--correction-reason")
@@ -66,6 +66,11 @@ def main() -> int:
     try:
         if args.command == "evaluate":
             return evaluation.main(args.config, args.groups, args.task, emit)
+        if args.command == "train":
+            if "--output" not in sys.argv:
+                raise ValueError("train requires --output: a new directory for traces, heads and summary.json")
+            from .curriculum import train
+            return train(args.config, args.output)
         with args.config.open(encoding="utf-8") as handle:
             config = EpisodeConfig.model_validate(yaml.safe_load(handle))
         if args.command == "pilot-wood":
