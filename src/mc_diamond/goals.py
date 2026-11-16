@@ -81,8 +81,12 @@ def _preconditions(goal: Goal, observation: Observation) -> list[str]:
                     ["facility:crafting_table"] if recipe["table"] else [])
         recipe = pick_recipe(goal.target, stock)
         repeats = math.ceil(need / recipe["count"])
-        needs = ", ".join(f"{name}*{count * repeats} (held {stock.get(name, 0)})" for name, count in recipe["ingredients"].items())
-        raise GoalError("precondition", f"Carried ingredients cannot craft {goal.quantity} {goal.target}: needs {needs}")
+        needs = {name: count * repeats for name, count in recipe["ingredients"].items()}
+        short = [name for name in needs if stock.get(name, 0) < needs[name]]
+        missing = ", ".join(f"{n} {needs[n] - stock.get(n, 0)} (needs {needs[n]}, held {stock.get(n, 0)})" for n in short)
+        enough = ", ".join(f"{n} (needs {needs[n]}, held {stock.get(n, 0)})" for n in needs if n not in short)
+        raise GoalError("precondition", f"Carried ingredients cannot craft {goal.quantity} {goal.target}: missing {missing}"
+                        + (f"; enough {enough}" if enough else ""))
     if goal.kind == "smelt":
         need = goal.quantity - stock.get(goal.target, 0)
         loaded = sum(f.input_count for f in observation.furnaces if f.input_item == "iron_ore") + sum(
@@ -113,13 +117,31 @@ def validate(text: str, observation: Observation, goal_id: str,
     if kind in MAX_QUANTITY:
         # The planner says how many MORE; the goal keeps the total, so held stock is no new success (PLAN §5.1, #17 fifth step).
         held, limit = observation.inventory.get(target, 0), MAX_QUANTITY[kind]
+        if held >= limit:  # #17 seventh step: "at most 0 more" drew quantity 0 replies
+            raise GoalError("invalid_format", f"Already holding {held} {target}, the most a {kind} goal can reach; "
+                            f"no more {target} can be requested, choose a different target")
         if held + quantity > limit:
             raise GoalError("invalid_format", f"Already holding {held} {target}; a {kind} goal reaches at most "
-                            f"{limit} in total, so ask for at most {max(limit - held, 0)} more or choose a different goal")
+                            f"{limit} in total, so ask for at most {limit - held} more or choose a different goal")
         quantity += held
     goal = Goal(goal_id=goal_id, kind=kind, target=str(target), quantity=quantity,  # type: ignore[arg-type]
                 direction=direction, source=source, completion_rule_id=kind)  # type: ignore[arg-type]
     return goal.model_copy(update={"preconditions": _preconditions(goal, observation)})
+
+
+def craftable(observation: Observation) -> str:
+    """Regeneration feedback only (#17 seventh step, user decision): not-yet-held craft/smelt targets that pass validation now."""
+    ready = []
+    for kind in ("craft", "smelt"):
+        for target in sorted(TARGETS[kind]):
+            if observation.inventory.get(target, 0):
+                continue
+            try:
+                validate(json.dumps({"kind": kind, "target": target}), observation, "craftable", "planner")
+                ready.append(f"{kind} {target}")
+            except GoalError:
+                pass
+    return f"Craftable now (not held yet): {', '.join(ready)}" if ready else "Nothing new is craftable from carried items now"
 
 
 def recovery_goal(observation: Observation, goal_id: str) -> Goal:
@@ -196,7 +218,7 @@ class Planning:
                     break
                 except GoalError as error:
                     self.counts[f"planner_{kind}_errors"] += 1
-                    feedback = f"{error.code}: {error}"
+                    feedback = f"{error.code}: {error}. {craftable(observation)}"
                     requests.append({"kind": kind, "reply": reply, "error": error.code, "message": str(error)})
             else:
                 self.counts["rule_recoveries"] += 1

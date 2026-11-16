@@ -342,7 +342,8 @@ def test_planner_input_carries_recent_goals_knowledge_and_ingredient_feedback() 
 
     goal, _ = Planning(task, None, ask).decide(state, "consecutive_failures", [failed])
     assert goal.source == "regenerated" and seen[1][1] == [failed]
-    assert "cobblestone*3 (held 0)" in seen[1][0] and "stick*2 (held 0)" in seen[1][0]
+    assert "missing cobblestone 3 (needs 3, held 0), stick 2 (needs 2, held 0)" in seen[1][0]
+    assert seen[1][0].endswith("Nothing new is craftable from carried items now")  # empty inventory
     payload = json.loads(messages(state, task, seen[1][0], [failed])[1]["content"])
     assert payload["recent_goals"] == [{"kind": "collect", "target": "oak_log", "source": "planner", "completed": False,
         "end_reason": "consecutive_failures", "macros": 3, "failures": 3, "failure_reasons": {"no_path": 3}, "direct": {}}]
@@ -356,7 +357,7 @@ def test_feedback_knowledge_and_executor_name_the_same_wood() -> None:
     state = _fixture_state().model_copy(update={"inventory": {"spruce_log": 1}})  # an oak_log is observed, spruce carried
     with pytest.raises(GoalError) as error:
         validate('{"kind":"craft","target":"stick","quantity":4}', state, "g", "planner")
-    assert "spruce_planks*2 (held 0)" in str(error.value)
+    assert "missing spruce_planks 2 (needs 2, held 0)" in str(error.value)
     task = Goal(goal_id="c4", kind="mine_diamond", target="diamond", quantity=1)
     items = [e["item"] for e in lookup(state, task, [], str(error.value))]
     assert "spruce_planks" in items and "oak_planks" not in items
@@ -371,4 +372,15 @@ def test_planner_quantity_is_how_many_more_and_the_goal_keeps_the_total() -> Non
     with pytest.raises(GoalError) as error:
         validate('{"kind":"collect","target":"birch_log","quantity":1}', full, "g", "planner")
     assert error.value.code == "invalid_format"
-    assert "holding 16 birch_log" in str(error.value) and "at most 0 more" in str(error.value)
+    assert "holding 16 birch_log" in str(error.value) and "no more birch_log can be requested" in str(error.value)
+
+
+def test_regeneration_feedback_lists_what_is_craftable_now() -> None:
+    from mc_diamond.goals import craftable
+    def stock(inventory: dict[str, int]) -> Any:
+        return _fixture_state().model_copy(update={"inventory": inventory})
+    assert craftable(stock({"birch_log": 16})) == "Craftable now (not held yet): craft birch_planks"
+    assert craftable(stock({"oak_planks": 8})) == "Craftable now (not held yet): craft crafting_table, craft stick"
+    # held items and the capped planks drop out; the pickaxe needs a stick first
+    assert craftable(stock({"oak_planks": 8, "oak_log": 3, "crafting_table": 1})) == "Craftable now (not held yet): craft stick"
+    assert "craft wooden_pickaxe" in craftable(stock({"oak_planks": 3, "stick": 2, "crafting_table": 1}))
