@@ -55,6 +55,18 @@
     1. 개발 규칙 복구가 2차(7/16)보다 적다.
     2. 고정 6상태 통과가 6/6을 유지한다.
     3. 실제 C4 A→J의 직접 제작 품목 종류 합이 2 이상이다.
+  - **DeepSeek 결과(실행 뒤):**
+    - 추론 켬: 고정 6/6, 개발 규칙 복구 0/16, 앞 단계 선택 13/14.
+    - 추론 끔: 6/6, 0/16, 12/14.
+    - 7B 2차는 6/6, 7/16, 0/14다.
+    - 해석 규칙에 따라 같은 입력에 순서 판단 정보는 충분하고, 7B의 순서 판단 한계로 본다.
+    - DeepSeek의 추론은 보유 재료에서 앞으로 계산했다("판자 4개로 작업대를 지금 만들 수 있다"). 7B는 판자 4개를 든 상태에서도 원목 수집을 반복했다.
+    - 비용 46회 US$0.034(ledger `context=issue-17-deepseek`, 실패 0). 제공처는 OpenRouter 라우팅으로 12곳에 나뉘었다. 같은 가중치라고 가정하며 한계로 남긴다.
+  - **7B 후보(7B 출력 확인 전 기록):** 2차 프롬프트의 마지막 줄 "Choose an immediately feasible subgoal…"만 바꾼다. 원문은 `runs/issue-17/prompts/p1–p3.txt`다.
+    - P1(앞으로 계산 규칙): "Work forward from the inventory: if you hold (or observe) every need of a knowledge item you do not hold yet, making that item is the next step; collect more raw material only when nothing can be made." 뒤에 기존 explore·재생성 문장을 둔다.
+    - P2: P1 + 다른 단계의 손으로 쓴 예시 한 줄. 철광석 3개와 석탄 2개를 들고 화로를 관측했으면 철광석을 더 모으지 않고 `smelt iron_ingot 3`을 고른다. 작업대 예시는 넣지 않는다.
+    - P3: P1 + "A completed recent goal is done: do not repeat it unless more of its target is still needed."
+    - 선택: 개발 규칙 복구가 가장 적은 후보를 고른다. 같으면 앞 단계 선택이 많은 후보, 그다음 번호가 작은 후보를 고른다. 선택한 하나만 고정 6상태와 실제 C4로 채택 규칙을 확인한다.
 
 ## 2026-11-16 — #64 후속: `cell_unobserved` 정지는 실패다(사용자 결정, bridge 변경)
 

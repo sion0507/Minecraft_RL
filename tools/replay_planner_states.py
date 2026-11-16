@@ -3,7 +3,8 @@
 Run once with main 5f7e22c on PYTHONPATH (before) and once with this branch (after); same states, same script.
   build:  python tools/replay_planner_states.py build OUT.json ISSUE16_DIR [EXTRA_TRACE ...]
   dev:    python tools/replay_planner_states.py dev OUT.json TASK_STATES.json TRACE ...   (third-step development set)
-  replay: python tools/replay_planner_states.py replay STATES.json OUT.json
+  replay: python tools/replay_planner_states.py replay STATES.json OUT.json [PROMPT.txt]
+  remote: python tools/replay_planner_states.py remote STATES.json OUT.json MODEL on|off   (fourth step, OpenRouter)
 Rules: DECISIONS 2026-11-16 #17. Development diagnostic only; no training, no Astra call.
 """
 
@@ -17,6 +18,7 @@ from mc_diamond.initial_diagnostics import records
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs/initial_c4.yaml"
 REPLAN = {"consecutive_failures", "goal_time_limit", "macro_limit"}
+CONTEXT, CAP_USD, UNKNOWN_USD = "issue-17-deepseek", 0.50, 0.01  # DECISIONS #17 fourth step
 
 
 def recent(trace: Path, tick: int) -> list[dict[str, Any]]:
@@ -82,16 +84,68 @@ def dev(out: Path, fixed: Path, traces: list[Path]) -> None:
     out.write_text(json.dumps(states))
 
 
-def replay(states_path: Path, out: Path) -> None:
+def remote_ask(model: str, reasoning: bool, emit: Any) -> Any:
+    """Same common messages/validation as the 7B; only the provider differs. Every request goes to the shared ledger."""
+    import time
+    from datetime import datetime, timezone
+
+    from mc_diamond import jev, planner
+
+    key = jev.api_key()
+    assert key, "no OpenRouter key"
+    ledger = Path("~/.local/share/mc-diamond/jev_ledger.jsonl").expanduser()
+    post = jev.http(key, 180.0)
+    emit("planner_loaded", {"backend": "openrouter", "model": model, "reasoning": reasoning, "temperature": 0,
+                            "max_tokens": 8192, "prompt_sha256": planner.PROMPT_HASH})
+
+    def spent() -> float:
+        rows = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
+        return sum(r["cost_usd"] if r.get("cost_usd") is not None else UNKNOWN_USD for r in rows if r.get("context") == CONTEXT)
+
+    def ask(observation: Any, task: Any, feedback: str | None, recent: Any) -> str:
+        if spent() + UNKNOWN_USD > CAP_USD:
+            raise SystemExit(f"{CONTEXT} cap US${CAP_USD} reached")
+        prompt = planner.messages(observation, task, feedback, recent)
+        started = time.monotonic()
+        status, body = post("https://openrouter.ai/api/v1/chat/completions", {
+            "model": model, "messages": prompt, "temperature": 0, "max_tokens": 8192,
+            "reasoning": {"enabled": reasoning}, "usage": {"include": True}})
+        usage = body.get("usage") or {}
+        message = (body.get("choices") or [{}])[0].get("message") or {}
+        row = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "context": CONTEXT, "status": status,
+               "model": body.get("model", model), "provider": body.get("provider"), "id": body.get("id"),
+               "input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens"),
+               "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
+               "cost_usd": usage.get("cost"), "latency_seconds": round(time.monotonic() - started, 3)}
+        with ledger.open("a") as handle:
+            handle.write(json.dumps(row) + "\n")
+        reply = message.get("content") or ""
+        emit("planner_call", {**row, "regeneration": feedback is not None, "reply": reply,
+                              "reasoning": message.get("reasoning"), "error": None if status == 200 else body.get("error")})
+        return str(reply)
+
+    return ask
+
+
+def replay(states_path: Path, out: Path, remote: tuple[str, bool] | None = None, prompt: Path | None = None) -> None:
+    import hashlib
+
     from mc_diamond import planner as planner_module
     from mc_diamond.goals import Planning
     from mc_diamond.initial_diagnostics import load
     from mc_diamond.schema import Goal, GoalOutcome, Observation
 
+    if prompt:  # fourth-step 7B candidates: same code, only the fixed prompt text differs
+        planner_module.PROMPT = prompt.read_text(encoding="utf-8").strip()
+        planner_module.PROMPT_HASH = hashlib.sha256(planner_module.PROMPT.encode()).hexdigest()
     calls: list[dict[str, Any]] = []
-    config = load(CONFIG)
-    assert config.planner is not None
-    ask = planner_module.load_planner(config.planner, CONFIG, lambda kind, data: calls.append({"type": kind, **data}))
+    record = lambda kind, data: calls.append({"type": kind, **data})  # noqa: E731
+    if remote:
+        ask = remote_ask(*remote, record)
+    else:
+        config = load(CONFIG)
+        assert config.planner is not None
+        ask = planner_module.load_planner(config.planner, CONFIG, record)
     takes_recent = len(inspect.signature(Planning.decide).parameters) > 3
     results = []
     for state in json.loads(states_path.read_text()):
@@ -112,7 +166,8 @@ def replay(states_path: Path, out: Path) -> None:
                         "adopted": goal.model_dump(mode="json"), "adopted_source": goal.source,
                         "recorded_requests": state.get("recorded_requests"),
                         "knowledge": json.loads(planner_module.messages(*args)[1]["content"]).get("knowledge"),
-                        "calls": [{k: c.get(k) for k in ("input_tokens", "output_tokens", "latency_seconds")}
+                        "calls": [{k: c.get(k) for k in ("input_tokens", "output_tokens", "reasoning_tokens", "cost_usd",
+                                                         "latency_seconds", "reasoning", "error")}
                                   for c in calls[start:] if c["type"] == "planner_call"]})
     out.write_text(json.dumps({"loaded": next(c for c in calls if c["type"] == "planner_loaded"), "states": results},
                               ensure_ascii=False, indent=1))
@@ -123,5 +178,7 @@ if __name__ == "__main__":
         build(Path(sys.argv[2]), Path(sys.argv[3]), [Path(p) for p in sys.argv[4:]])
     elif sys.argv[1] == "dev":
         dev(Path(sys.argv[2]), Path(sys.argv[3]), [Path(p) for p in sys.argv[4:]])
+    elif sys.argv[1] == "remote":
+        replay(Path(sys.argv[2]), Path(sys.argv[3]), (sys.argv[4], sys.argv[5] == "on"))
     else:
-        replay(Path(sys.argv[2]), Path(sys.argv[3]))
+        replay(Path(sys.argv[2]), Path(sys.argv[3]), prompt=Path(sys.argv[4]) if len(sys.argv) > 4 else None)
