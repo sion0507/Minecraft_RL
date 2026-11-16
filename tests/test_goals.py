@@ -81,7 +81,7 @@ def collect(quantity: int = 1) -> str:
 
 def test_completed_goal_replans_and_links_actions_and_progress_to_the_adopted_goal(tmp_path: Path) -> None:
     result, output = run(tmp_path, steps((20, ACQUIRED, {"oak_log": 1}), (20, ACQUIRED, {"oak_log": 2})),
-                         [collect(1), collect(2)])
+                         [collect(1), collect(1)])  # quantity = how many more (#17)
     assert result.returncode == 0, result.stderr
     decisions = kind(output, "goal_decision")
     assert [(d["trigger"], d["source"], d["goal"]["goal_id"]) for d in decisions] == [
@@ -191,7 +191,7 @@ def obs(**update: Any) -> Observation:
     ('{"kind": "craft", "target": "stick", "quantity": 9}', {}, [], "invalid_format"),
     ('{"kind": "descend", "target": "safe_mining_zone", "quantity": 2}', {}, [], "invalid_format"),
     ('{"kind": "collect", "target": "oak_log", "direction": "north"}', {}, [], "invalid_format"),
-    ('{"kind": "collect", "target": "oak_log"}', {"oak_log": 1}, [], "already_satisfied"),
+    ('{"kind": "collect", "target": "oak_log", "quantity": 2}', {"oak_log": 15}, [], "invalid_format"),
     ('{"kind": "collect", "target": "iron_ore"}', {"wooden_pickaxe": 1}, [], "precondition"),
     ('{"kind": "mine_diamond", "target": "diamond"}', {"stone_pickaxe": 1}, [], "precondition"),
     ('{"kind": "craft", "target": "wooden_pickaxe"}', {"oak_planks": 3, "stick": 2}, [], "precondition"),
@@ -210,6 +210,7 @@ def test_registry_rejects_format_provided_state_and_missing_immediate_preconditi
 
 @pytest.mark.parametrize("reply, inventory, cells, preconditions", [
     ('{"kind": "collect", "target": "oak_log", "quantity": 4}', {"oak_log": 2}, [], []),
+    ('{"kind": "collect", "target": "oak_log"}', {"oak_log": 1}, [], []),
     ('{"kind": "collect", "target": "iron_ore", "quantity": 3}', {"stone_pickaxe": 1}, [], ["tool:stone_pickaxe"]),
     ('{"kind": "craft", "target": "wooden_pickaxe"}', {"oak_planks": 3, "stick": 2},
      [{"block": "crafting_table", "position": [3.0, 64.0, 0.0]}],

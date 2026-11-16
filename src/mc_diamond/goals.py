@@ -110,13 +110,15 @@ def validate(text: str, observation: Observation, goal_id: str,
     if direction is not None and (kind != "explore" or not isinstance(direction, str)
                                   or direction not in {"north", "south", "east", "west"}):
         raise GoalError("invalid_format", "Only explore takes a direction: north, south, east or west")
+    if kind in MAX_QUANTITY:
+        # The planner says how many MORE; the goal keeps the total, so held stock is no new success (PLAN §5.1, #17 fifth step).
+        held, limit = observation.inventory.get(target, 0), MAX_QUANTITY[kind]
+        if held + quantity > limit:
+            raise GoalError("invalid_format", f"Already holding {held} {target}; a {kind} goal reaches at most "
+                            f"{limit} in total, so ask for at most {max(limit - held, 0)} more or choose a different goal")
+        quantity += held
     goal = Goal(goal_id=goal_id, kind=kind, target=str(target), quantity=quantity,  # type: ignore[arg-type]
                 direction=direction, source=source, completion_rule_id=kind)  # type: ignore[arg-type]
-    held = observation.inventory.get(goal.target, 0)
-    if kind in MAX_QUANTITY and held >= quantity:
-        # Provided or earlier stock is not a new success (PLAN §5.1); the planner must ask for more (#17 second step).
-        raise GoalError("already_satisfied", f"Already holding {held} {goal.target}; quantity is the desired TOTAL "
-                        f"after the goal, so ask for more than {held} or choose a different goal")
     return goal.model_copy(update={"preconditions": _preconditions(goal, observation)})
 
 

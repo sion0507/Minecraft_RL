@@ -362,10 +362,13 @@ def test_feedback_knowledge_and_executor_name_the_same_wood() -> None:
     assert "spruce_planks" in items and "oak_planks" not in items
 
 
-def test_already_satisfied_feedback_explains_that_quantity_is_the_total() -> None:
+def test_planner_quantity_is_how_many_more_and_the_goal_keeps_the_total() -> None:
     from mc_diamond.goals import GoalError, validate
-    state = _fixture_state().model_copy(update={"inventory": {"birch_log": 3}})
+    state = _fixture_state().model_copy(update={"inventory": {"birch_planks": 4, "birch_log": 1}})
+    goal = validate('{"kind":"craft","target":"birch_planks","quantity":4}', state, "g", "planner")
+    assert goal.quantity == 8  # completion still counts the total, so held planks are no new success
+    full = _fixture_state().model_copy(update={"inventory": {"birch_log": 16}})
     with pytest.raises(GoalError) as error:
-        validate('{"kind":"collect","target":"birch_log","quantity":1}', state, "g", "planner")
-    assert error.value.code == "already_satisfied"
-    assert "holding 3 birch_log" in str(error.value) and "TOTAL" in str(error.value) and "more than 3" in str(error.value)
+        validate('{"kind":"collect","target":"birch_log","quantity":1}', full, "g", "planner")
+    assert error.value.code == "invalid_format"
+    assert "holding 16 birch_log" in str(error.value) and "at most 0 more" in str(error.value)
