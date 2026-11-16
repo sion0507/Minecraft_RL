@@ -2,6 +2,7 @@
 
 - worktree `../Minecraft_learning-t17`, 브랜치 `feat/issue-17-planner-knowledge`(main `81652e5` 기준). push·PR·#17 종료는 하지 않았다.
 - 결과: `docs/results/issue-17.md`. 기록: DECISIONS·PROGRESS 2026-11-16 #17 절. 원시 자료 `runs/issue-17/`(Git 제외).
+- 5차(증분 quantity + QP2 프롬프트) 채택: 실제 C4에서 작업대까지 진행했다. 잔여 문제는 막대 미제시와 상한 포화다. DeepSeek V4.1 Flash 대조는 Astra가 아니다.
 - 남은 사용자 결정: Astra 6상태 비교(키·지출 상한), 게시.
 
 아래는 이전 기록이다.
