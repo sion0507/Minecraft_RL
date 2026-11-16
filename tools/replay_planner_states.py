@@ -2,6 +2,7 @@
 
 Run once with main 5f7e22c on PYTHONPATH (before) and once with this branch (after); same states, same script.
   build:  python tools/replay_planner_states.py build OUT.json ISSUE16_DIR [EXTRA_TRACE ...]
+  dev:    python tools/replay_planner_states.py dev OUT.json TASK_STATES.json TRACE ...   (third-step development set)
   replay: python tools/replay_planner_states.py replay STATES.json OUT.json
 Rules: DECISIONS 2026-11-16 #17. Development diagnostic only; no training, no Astra call.
 """
@@ -57,6 +58,30 @@ def build(out: Path, issue16: Path, extra: list[Path]) -> None:
     out.write_text(json.dumps(states))
 
 
+def dev(out: Path, fixed: Path, traces: list[Path]) -> None:
+    """Every goal decision of the traces, the first of each (inventory, trigger, previous goal) only (DECISIONS #17 third step)."""
+    task = json.loads(fixed.read_text())[0]["task"]
+    states, seen = [], set()
+    for trace in traces:
+        rows = records(trace)
+        outcomes: list[dict[str, Any]] = next((r["data"]["goal_outcomes"] for r in rows if r["type"] == "summary"), [])
+        before: dict[str, Any] | None = None
+        for row in rows:
+            if row["type"] == "observation":
+                before = row["data"]
+            elif row["type"] == "goal_decision" and before is not None:
+                history = [o for o in outcomes if o["end_tick"] <= before["active_ticks"]][-3:]
+                last = history[-1] if history else {}
+                key = (tuple(sorted(before["inventory"].items())), row["data"]["trigger"],
+                       last.get("kind"), last.get("target"), last.get("end_reason"))
+                if key not in seen:
+                    seen.add(key)
+                    states.append({"situation": "dev", "source": f"{trace}#decision{row['data']['decision']}",
+                                   "trigger": row["data"]["trigger"], "observation": before, "task": task,
+                                   "recent_goals": history, "recorded_requests": row["data"]["requests"]})
+    out.write_text(json.dumps(states))
+
+
 def replay(states_path: Path, out: Path) -> None:
     from mc_diamond import planner as planner_module
     from mc_diamond.goals import Planning
@@ -83,8 +108,10 @@ def replay(states_path: Path, out: Path) -> None:
         results.append({"situation": state["situation"], "source": state["source"], "trigger": state["trigger"],
                         "inventory": observation.inventory, "recent_goals": state["recent_goals"],
                         "prompt_sha256": planner_module.PROMPT_HASH, "messages": planner_module.messages(*args),
-                        "requests": decision["requests"], "adopted": goal.model_dump(mode="json"), "adopted_source": goal.source,
+                        "requests": decision["requests"], "reason": decision.get("reason"),
+                        "adopted": goal.model_dump(mode="json"), "adopted_source": goal.source,
                         "recorded_requests": state.get("recorded_requests"),
+                        "knowledge": json.loads(planner_module.messages(*args)[1]["content"]).get("knowledge"),
                         "calls": [{k: c.get(k) for k in ("input_tokens", "output_tokens", "latency_seconds")}
                                   for c in calls[start:] if c["type"] == "planner_call"]})
     out.write_text(json.dumps({"loaded": next(c for c in calls if c["type"] == "planner_loaded"), "states": results},
@@ -94,5 +121,7 @@ def replay(states_path: Path, out: Path) -> None:
 if __name__ == "__main__":
     if sys.argv[1] == "build":
         build(Path(sys.argv[2]), Path(sys.argv[3]), [Path(p) for p in sys.argv[4:]])
+    elif sys.argv[1] == "dev":
+        dev(Path(sys.argv[2]), Path(sys.argv[3]), [Path(p) for p in sys.argv[4:]])
     else:
         replay(Path(sys.argv[2]), Path(sys.argv[3]))
