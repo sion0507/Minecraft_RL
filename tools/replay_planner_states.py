@@ -3,8 +3,8 @@
 Run once with main 5f7e22c on PYTHONPATH (before) and once with this branch (after); same states, same script.
   build:  python tools/replay_planner_states.py build OUT.json ISSUE16_DIR [EXTRA_TRACE ...]
   dev:    python tools/replay_planner_states.py dev OUT.json TASK_STATES.json TRACE ...   (third-step development set)
-  replay: python tools/replay_planner_states.py replay STATES.json OUT.json [PROMPT.txt]
-  remote: python tools/replay_planner_states.py remote STATES.json OUT.json MODEL on|off   (fourth step, OpenRouter)
+  replay: python tools/replay_planner_states.py replay STATES.json OUT.json [--prompt=P.txt] [--increment]
+  remote: python tools/replay_planner_states.py remote STATES.json OUT.json MODEL on|off [--prompt=P.txt] [--increment]
 Rules: DECISIONS 2026-11-16 #17. Development diagnostic only; no training, no Astra call.
 """
 
@@ -127,7 +127,25 @@ def remote_ask(model: str, reasoning: bool, emit: Any) -> Any:
     return ask
 
 
-def replay(states_path: Path, out: Path, remote: tuple[str, bool] | None = None, prompt: Path | None = None) -> None:
+def increment(ask: Any) -> Any:
+    """Fifth step: the planner's collect/craft/smelt quantity means 'how many more'; the common boundary adds the held count."""
+    from mc_diamond.goals import MAX_QUANTITY
+
+    def wrapped(observation: Any, task: Any, feedback: str | None, recent: Any) -> str:
+        reply = ask(observation, task, feedback, recent)
+        try:
+            goal = json.loads(reply)  # same strict parse as goals._parse; anything else reaches the validator unchanged
+            if goal.get("kind") in MAX_QUANTITY and type(goal.get("quantity", 1)) is int:
+                goal["quantity"] = goal.get("quantity", 1) + observation.inventory.get(goal.get("target"), 0)
+                return json.dumps(goal)
+        except (ValueError, AttributeError, TypeError):
+            pass
+        return str(reply)
+    return wrapped
+
+
+def replay(states_path: Path, out: Path, remote: tuple[str, bool] | None = None, prompt: Path | None = None,
+           more: bool = False) -> None:
     import hashlib
 
     from mc_diamond import planner as planner_module
@@ -146,6 +164,8 @@ def replay(states_path: Path, out: Path, remote: tuple[str, bool] | None = None,
         config = load(CONFIG)
         assert config.planner is not None
         ask = planner_module.load_planner(config.planner, CONFIG, record)
+    if more:
+        ask = increment(ask)
     takes_recent = len(inspect.signature(Planning.decide).parameters) > 3
     results = []
     for state in json.loads(states_path.read_text()):
@@ -178,7 +198,9 @@ if __name__ == "__main__":
         build(Path(sys.argv[2]), Path(sys.argv[3]), [Path(p) for p in sys.argv[4:]])
     elif sys.argv[1] == "dev":
         dev(Path(sys.argv[2]), Path(sys.argv[3]), [Path(p) for p in sys.argv[4:]])
-    elif sys.argv[1] == "remote":
-        replay(Path(sys.argv[2]), Path(sys.argv[3]), (sys.argv[4], sys.argv[5] == "on"))
     else:
-        replay(Path(sys.argv[2]), Path(sys.argv[3]), prompt=Path(sys.argv[4]) if len(sys.argv) > 4 else None)
+        flags = [a for a in sys.argv if a.startswith("--")]
+        args = [a for a in sys.argv if not a.startswith("--")]
+        prompt = next((Path(f.removeprefix("--prompt=")) for f in flags if f.startswith("--prompt=")), None)
+        remote = (args[4], args[5] == "on") if args[1] == "remote" else None
+        replay(Path(args[2]), Path(args[3]), remote, prompt, "--increment" in flags)

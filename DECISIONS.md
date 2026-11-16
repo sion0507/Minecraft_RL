@@ -67,6 +67,16 @@
     - P2: P1 + 다른 단계의 손으로 쓴 예시 한 줄. 철광석 3개와 석탄 2개를 들고 화로를 관측했으면 철광석을 더 모으지 않고 `smelt iron_ingot 3`을 고른다. 작업대 예시는 넣지 않는다.
     - P3: P1 + "A completed recent goal is done: do not repeat it unless more of its target is still needed."
     - 선택: 개발 규칙 복구가 가장 적은 후보를 고른다. 같으면 앞 단계 선택이 많은 후보, 그다음 번호가 작은 후보를 고른다. 선택한 하나만 고정 6상태와 실제 C4로 채택 규칙을 확인한다.
+  - **7B 후보 결과(실행 뒤): 불채택.**
+    - 개발 규칙 복구는 P1 10/16, P2 6/16, P3 8/16이다(2차 7/16). 앞 단계 선택은 P2만 1/14이고 나머지는 0/14다.
+    - 선택 규칙으로 P2를 골랐다. 그러나 고정 6상태가 5/6이라 규칙 2를 넘지 못했고, 실제 C4는 돌리지 않았다.
+    - 사후 분석(진단용): 2차 7B 개발 요청 30개 중 오류 21개다. 그중 19개가 `already_satisfied`이고, 모두 보유 수 이하의 quantity였다(예: 판자 4개 보유 중 `craft birch_planks 4`, 원목 5개 보유 중 `collect birch_log 1`). 7B는 quantity를 "더 얻을 수"로 읽는다. DeepSeek 추론 끔은 17개 중 1개였다.
+- **5차: quantity를 증분으로(5차 출력 확인 전 기록):**
+  - **가설:** 7B의 주 오류는 순서보다 quantity 의미(총량 vs 증분)다. 계획기가 collect/craft/smelt quantity를 "지금보다 더 얻을 수"로 내면, 공통 경계가 보유 수를 더해 기존 총량 `Goal`로 바꾼다. 검증·실행기·`Goal`·행동 모델 입력은 그대로다. A/B/J/F/S 공통이다.
+  - **프롬프트:** quantity 문장을 "how many MORE … held + quantity becomes the goal total (collect total at most 16, craft/smelt total at most 8)"로 바꾸고 "Do not request inventory quantities already held."를 지운다. 원문은 `runs/issue-17/prompts/q.txt`, `qp2.txt`다.
+  - **오프라인 시험:** 재생 도구가 응답 JSON의 quantity에 보유 수를 더해 검증기로 넘긴다(`--increment`). 엄격 JSON만 바꾸고 나머지는 그대로 넘긴다. quantity가 없으면 1로 본다. 합이 상한을 넘으면 기존 범위 오류 문구로 재생성한다(오프라인 한계, 채택 시 문구를 맞춘다).
+  - **후보:** Q(2차 + 증분 문장), QP2(P2 + 증분 문장). 개발 16상태 7B greedy로 4차와 같은 선택 규칙을 적용해 하나를 고른다. 채택 규칙도 같다: 개발 복구 < 7/16, 고정 6/6, 실제 C4 직접 제작 품목 종류 합 ≥2. 채택하면 `goals`·프롬프트에 구현하고 테스트를 더한 뒤 실제 C4를 돌린다.
+  - **공통 영향 진단(채택 판단에 쓰지 않음):** DeepSeek 추론 끔으로 Q를 고정 6·개발 16에 1회 돌린다. 강한 모델이 나빠지지 않는지만 본다(같은 US$0.50 상한).
 
 ## 2026-11-16 — #64 후속: `cell_unobserved` 정지는 실패다(사용자 결정, bridge 변경)
 
