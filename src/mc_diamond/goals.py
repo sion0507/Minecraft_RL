@@ -48,10 +48,8 @@ def _parse(text: str) -> dict[str, object]:
         raise GoalError("invalid_json", "Planner output is not JSON") from None
     if not isinstance(raw, dict):
         raise GoalError("invalid_json", "Planner output must be one JSON object")
-    if not {"kind", "target"} <= set(raw) <= {"reason", "kind", "target", "quantity", "direction"}:
-        raise GoalError("invalid_format", "Goal needs kind and target, optionally reason, quantity and direction")
-    if "reason" in raw and not (isinstance(raw["reason"], str) and len(raw["reason"]) <= 300):
-        raise GoalError("invalid_format", "reason must be one short sentence (at most 300 characters)")
+    if not {"kind", "target"} <= set(raw) <= {"kind", "target", "quantity", "direction"}:
+        raise GoalError("invalid_format", "Goal needs kind and target, optionally quantity and direction")
     return raw
 
 
@@ -183,7 +181,6 @@ class Planning:
         self.counts["goal_decisions"] += 1
         goal_id = f"{self.task.goal_id}:{self.counts['goal_decisions']}"
         requests: list[dict[str, object]] = []
-        reason: object = None  # the planner's stated reason for the adopted goal; logged only, never part of the Goal
         if self.ask is None:
             goal = self.task.model_copy(update={"goal_id": goal_id})
         else:
@@ -194,7 +191,6 @@ class Planning:
                 try:
                     goal = validate(reply, observation, goal_id, "planner" if kind == "initial" else "regenerated")
                     requests.append({"kind": kind, "reply": reply, "error": None})
-                    reason = json.loads(reply).get("reason")
                     break
                 except GoalError as error:
                     self.counts[f"planner_{kind}_errors"] += 1
@@ -204,7 +200,7 @@ class Planning:
                 self.counts["rule_recoveries"] += 1
                 goal = recovery_goal(observation, goal_id)
         return goal, {"decision": self.counts["goal_decisions"], "trigger": trigger, "obs_id": observation.obs_id,
-                      "source": goal.source, "reason": reason, "planner_model": self.model, "planner_version": self.version,
+                      "source": goal.source, "planner_model": self.model, "planner_version": self.version,
                       "requests": requests, "goal": goal.model_dump(mode="json")}
 
 

@@ -310,7 +310,7 @@ def test_knowledge_lists_the_task_chain_raw_first_with_held_counts_and_no_world_
     assert all(e["held"] == 0 for e in entries)
     pick = next(e for e in entries if e["item"] == "wooden_pickaxe")
     assert pick["needs"] == {"oak_planks": 3, "stick": 2} and pick["needs_crafting_table"]
-    fields = {"item", "held", "obtain", "makes", "needs", "needs_crafting_table", "tool", "facility", "ready", "missing"}
+    fields = {"item", "held", "obtain", "makes", "needs", "needs_crafting_table", "tool", "facility"}
     assert all(set(entry) <= fields for entry in entries)  # game rules and carried counts only, never cells
 
 
@@ -369,31 +369,3 @@ def test_already_satisfied_feedback_explains_that_quantity_is_the_total() -> Non
         validate('{"kind":"collect","target":"birch_log","quantity":1}', state, "g", "planner")
     assert error.value.code == "already_satisfied"
     assert "holding 3 birch_log" in str(error.value) and "TOTAL" in str(error.value) and "more than 3" in str(error.value)
-
-
-def test_knowledge_marks_what_the_validator_says_is_missing_for_one_more() -> None:
-    from mc_diamond.knowledge import lookup
-    from mc_diamond.schema import Goal
-    task = Goal(goal_id="c4", kind="mine_diamond", target="diamond", quantity=1)
-    empty = {e["item"]: e for e in lookup(_fixture_state(), task, [], None)}
-    assert empty["oak_log"]["ready"] is True and "missing" not in empty["oak_log"]
-    assert "oak_log*1 (held 0)" in empty["oak_planks"]["missing"] and "ready" not in empty["oak_planks"]
-    assert "wooden_pickaxe" in empty["cobblestone"]["missing"]
-    planks = {e["item"]: e for e in lookup(_fixture_state().model_copy(update={"inventory": {"birch_planks": 4}}), task, [], None)}
-    assert planks["crafting_table"]["ready"] is True and "stick*2 (held 0)" in planks["wooden_pickaxe"]["missing"]
-
-
-def test_goal_reason_is_recorded_checked_and_never_reaches_the_goal() -> None:
-    from mc_diamond.goals import GoalError, Planning, validate
-    from mc_diamond.schema import Goal
-    state = _fixture_state()
-    task = Goal(goal_id="c4", kind="mine_diamond", target="diamond", quantity=1)
-    reply = '{"reason":"Logs are the start of every tool.","kind":"collect","target":"oak_log","quantity":2}'
-    goal, decision = Planning(task, None, lambda *_: reply).decide(state, "episode_start", [])
-    assert decision["reason"] == "Logs are the start of every tool." and "reason" not in goal.model_dump()
-    _, bare = Planning(task, None, lambda *_: '{"kind":"collect","target":"oak_log","quantity":2}').decide(state, "episode_start", [])
-    assert bare["reason"] is None and bare["source"] == "planner"
-    for bad in ['{"reason":7,"kind":"collect","target":"oak_log"}', '{"reason":"%s","kind":"collect","target":"oak_log"}' % ("x" * 301)]:
-        with pytest.raises(GoalError) as error:
-            validate(bad, state, "g", "planner")
-        assert error.value.code == "invalid_format"

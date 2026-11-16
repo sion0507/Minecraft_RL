@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from importlib.resources import files
 from typing import Any
 
-from .goals import LOGS, TOOLS, GoalError, _preconditions
+from .goals import LOGS, TOOLS
 from .production import FUELS, RECIPES, pick_recipe
 from .schema import Goal, GoalOutcome, Observation
 
@@ -56,18 +56,6 @@ def _entry(item: str, wood: str, stock: dict[str, int]) -> tuple[dict[str, Any],
              "needs_crafting_table": recipe["table"]}, [*recipe["ingredients"], *(["crafting_table"] if recipe["table"] else [])])
 
 
-def _one_more(item: str, observation: Observation) -> dict[str, Any]:
-    """The validator's verdict on a goal for one more `item` now: ready, or what it reports missing (#17 third step)."""
-    kind = ("collect" if item in LOGS or item in {"cobblestone", "iron_ore"} else "mine_diamond" if item == "diamond"
-            else "smelt" if item == "iron_ingot" else "craft")
-    goal = Goal(goal_id="knowledge", kind=kind, target=item, quantity=observation.inventory.get(item, 0) + 1)  # type: ignore[arg-type]
-    try:
-        _preconditions(goal, observation)
-    except GoalError as error:
-        return {"missing": str(error)}
-    return {"ready": True}
-
-
 def lookup(observation: Observation, task: Goal, recent: Sequence[GoalOutcome], feedback: str | None) -> list[dict[str, Any]]:
     stock, wood = observation.inventory, _wood(observation)
     entries: list[dict[str, Any]] = []
@@ -79,7 +67,6 @@ def lookup(observation: Observation, task: Goal, recent: Sequence[GoalOutcome], 
             return
         seen.add(item)
         entry, needs = _entry(item, wood, stock)
-        entry.update(_one_more(item, observation))
         if not stock.get(item, 0):
             for need in needs:
                 visit(need)
