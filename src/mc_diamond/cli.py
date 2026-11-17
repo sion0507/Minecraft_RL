@@ -151,7 +151,7 @@ def main() -> int:
         planner = None
         if args.command in {"smoke-planner", "smoke-episode", "smoke-macros", "smoke-movement"} and config.planner is not None:
             from .planner import load_planner
-            planner = load_planner(config.planner, args.config, emit)
+            planner = load_planner(config.planner, args.config, emit, config.jev)
         with RpcSession(command, config.rpc_timeout_seconds) as session:
             if args.command == "prepare-world":
                 emit("world_prepared", {**session._call("prepare_world", {"start": list(args.start)} if args.start else {"g4": list(args.g4)}, admin=True)})

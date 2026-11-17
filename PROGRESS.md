@@ -1,11 +1,22 @@
 # 실행 기록
 
+## 2026-11-18 — F 계획기 lock 전 설정 완료(사용자 지시 "다 하고 마무리해")
+
+- **추론 끔으로 고정:** #17 대조에서 끔 12/14·켬 13/14였고, 평균 지연은 1.2초·4.4초였다.
+- **`deepseek` backend 구현:** Jev 키를 쓰고, 공용 ledger에 `f_planner`로 남기고, US$10 검사를 공유한다. `astra` backend와 `planner_budget.py`는 지웠다. `astra_available`은 `f_planner_available`로 바꿨다.
+- **라우팅:** 고정하지 않는다. 요청마다 제공처를 기록한다.
+- **검증:**
+  - pytest 374 passed, mypy 62파일 통과.
+  - 실제 mock 월드 `smoke-planner` 1요청: River, US$0.00013, 1.2초, 원목 목표 완료(`runs/issue-17/f-planner/`).
+  - 공용 ledger 누계는 약 US$0.210이다.
+- **남은 것:** F 실제 C4 평가와 `evaluate`의 군별 계획기 연결·lock은 #20 이후다.
+
 ## 2026-11-17 — 사용자 결정: F 계획기 Astra → DeepSeek V4.1 Flash
 
 - **결정:** F 계획기를 DeepSeek V4.1 Flash(OpenRouter `deepseek/deepseek-v4.1-flash-1017`)로 바꾼다. 어차피 Astra와 비슷하게 큰 외부 모델이라 F의 역할은 그대로다. 같은 Jev 키를 쓰고, 공용 ledger에 남기며, Jev와 합친 US$10 안에서 쓴다.
 - **반영:** PLAN·PRD 맨 위 결정 절(아래 "Astra"는 이 모델로 읽는다), DECISIONS, AGENTS, GLOSSARY, README, `docs/results/issue-17.md` §5.6.
 - **§5.6:** #17 4차 대조가 공통 6상태 비교로 쓰여 조건 (4)를 충족한다. 조건 (3) 미충족이라 학습은 하지 않는다.
-- **#20 lock 전에 할 일:** 추론 켬·끔 고정, `astra` backend를 Jev 키·공용 ledger·`reasoning` 설정으로 전환, 제공처 라우팅 고정 여부 결정.
+- **#20 lock 전에 할 일:** 2026-11-18에 완료(위 절).
 
 ## 2026-11-17 — #17 7차(재생성 피드백의 만들 수 있는 품목 목록) 채택
 

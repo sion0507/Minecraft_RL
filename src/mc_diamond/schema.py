@@ -103,27 +103,19 @@ class LocalPlannerConfig(Contract):
     max_new_tokens: Positive = Field(default=256, le=512)
 
 
-class AstraPlannerConfig(Contract):
-    backend: Literal["astra"]
-    provider: Identifier
-    model: Identifier
-    version: Identifier
-    endpoint: str  # chat/completions; actual provider/model support must be verified before approval
-    supported_settings: dict[str, JsonValue] = Field(default_factory=dict)
+class DeepSeekPlannerConfig(Contract):
+    """F planner (user decision 2026-11-17, replaces Astra): DeepSeek V4.1 Flash over OpenRouter on the Jev key.
+    Every request goes to the shared Jev ledger and counts toward the one US$10 cap. Routing stays OpenRouter's
+    default; each request records the provider that served it (#20 pre-lock decision)."""
+    backend: Literal["deepseek"]
+    model: Literal["deepseek/deepseek-v4.1-flash-1017"] = "deepseek/deepseek-v4.1-flash-1017"
+    version: Literal["1017"] = "1017"  # OpenRouter pins the release by the dated slug; no other revision is exposed
+    reasoning: bool = False  # #20 pre-lock: off; #17 offline 12/14 vs on 13/14, mean 1.2 s vs 4.4 s per request
     max_new_tokens: Positive = Field(default=256, le=512)
     timeout_seconds: float = Field(default=60.0, gt=0, le=180)
-    approved: bool = False
-    approval_reference: str | None = None
-    max_calls: Positive
-    max_usd: float = Field(gt=0)
-    request_usd_ceiling: float = Field(gt=0)  # provider-verified upper bound INCLUDING reasoning and failed calls
-    budget_file: str  # persistent across processes, episodes and regenerations
-    rates_checked_on: str
-    input_usd_per_million: float = Field(ge=0)
-    output_usd_per_million: float = Field(ge=0)
 
 
-PlannerSettings = Annotated[PlannerConfig | LocalPlannerConfig | AstraPlannerConfig, Field(discriminator="backend")]
+PlannerSettings = Annotated[PlannerConfig | LocalPlannerConfig | DeepSeekPlannerConfig, Field(discriminator="backend")]
 
 
 class GoalOutcome(Contract):

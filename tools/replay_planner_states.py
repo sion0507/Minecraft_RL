@@ -163,7 +163,7 @@ def replay(states_path: Path, out: Path, remote: tuple[str, bool] | None = None,
     else:
         config = load(CONFIG)
         assert config.planner is not None
-        ask = planner_module.load_planner(config.planner, CONFIG, record)
+        ask = planner_module.load_planner(config.planner, CONFIG, record, config.jev)
     if more:
         ask = increment(ask)
     takes_recent = len(inspect.signature(Planning.decide).parameters) > 3

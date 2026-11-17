@@ -1,15 +1,31 @@
 # 확정한 결정
 
+## 2026-11-18 — F 계획기 lock 전 설정: 추론 끔, `deepseek` backend, 라우팅 비고정(#20 전, 사용자 지시)
+
+- **추론 끔.** 근거는 #17 4차 오프라인 대조다(`runs/issue-17/ds-on-*`·`ds-off-*`).
+  - 판자 4·작업대 없음 14상태 앞 단계 선택: 켬 13/14, 끔 12/14. 둘 다 사전 기준 ≥10/14를 넘었다.
+  - 요청당 평균 지연: 켬 3.2–4.4초(최대 10.9초), 끔 0.9–1.4초(최대 9.4초). 출력 토큰은 켬 289–611, 끔 15–17이었다.
+  - 비용은 요청당 US$0.0006–0.0008로 비슷했다.
+  - 1개 상태 차이보다 F 평가 시간이 더 크게 줄어든다. 6차 막대 상태도 끔으로 13/13이었다.
+- **backend 전환.** `planner.backend: deepseek`(`DeepSeekPlannerConfig`). 모델은 `deepseek/deepseek-v4.1-flash-1017`, version은 날짜 표기 `1017`로 고정했다.
+  - 요청: OpenRouter `/api/v1/chat/completions`, temperature 0, `reasoning.enabled=false`, `max_tokens` 256, `usage.include`.
+  - 키는 `jev.api_key()`(Jev와 같은 키)로 읽는다. 매 요청 전 `jev.Ledger.check()`로 US$10 상한을 검사한다.
+  - 응답 뒤에는 성공·실패와 관계없이 공용 ledger에 `context: f_planner`, 제공처, 토큰, `usage.cost`, 지연을 남긴다. 비용이 없으면 Jev 규칙대로 `max_call_usd`로 계산한다.
+  - 재시도하지 않는다. 접근·일시 오류(401–404, 408, 429, 5xx, 무응답)는 `planner_unavailable`, 그 밖의 오류와 모델 불일치는 `planner_error`로 끝내고 규칙 복구 성과로 바꾸지 않는다(기존 Astra 계약 유지).
+  - `AstraPlanner`·`AstraPlannerConfig`·`planner_budget.py`(별도 예약 ledger)는 지웠다. 평가 설정 `astra_available`은 `f_planner_available`, not_run 사유 `astra_unavailable`은 `f_planner_unavailable`로 바꿨다(2026-11-04 #13 절의 이름을 대체).
+- **라우팅 비고정.** #17 98요청은 18곳 제공처에서 모두 200이었다. 고정하면 단일 장애점이 생기는데, 평가는 서버 오류만 1회 재시도한다. 그래서 OpenRouter 기본 라우팅을 두고 요청마다 실제 제공처를 남긴다. 제공처 간 출력 차이는 F 결과의 한계로 보고한다.
+- **실제 확인(2026-11-17 UTC):** mock 월드 `smoke-planner`에서 1요청이 성공했다. 제공처 River, 입력 1,015·출력 16토큰, US$0.00013, 1.2초였고, 원목 1개 목표를 채택·완료했다. 원시 기록은 `runs/issue-17/f-planner/`(Git 제외)다.
+
 ## 2026-11-17 — 사용자 결정: F 계획기를 Astra에서 DeepSeek V4.1 Flash로(#17 뒤)
 
 - F의 고정 계획기를 Astra 대신 **DeepSeek V4.1 Flash**(OpenRouter `deepseek/deepseek-v4.1-flash-1017`)로 바꾼다. 사용자 판단으로, 어차피 Astra와 비슷하게 큰 외부 모델을 쓰는 것이므로 "작은 로컬 7B 대비 큰 외부 계획기 + 같은 Jev"라는 F의 역할은 그대로다. 이 문서의 아래 "Astra" 문구는 계획기 역할로서 모두 DeepSeek V4.1 Flash로 읽는다. 공개 Astra+Jev 사례 설명과 참고 코드 출처는 역사적 사실이라 그대로 둔다.
 - J↔F(Q3)는 같은 Jev 아래 7B와 DeepSeek V4.1 Flash 계획기의 차이, B↔F(Q4)는 작은 7B+RL NanoJev와 DeepSeek V4.1 Flash+기존 Jev의 전체 시스템 비교다. 결과는 "DeepSeek V4.1 Flash"로만 보고하고 Astra 결과로 쓰지 않는다.
 - **비용:** 같은 OpenRouter 계정·Jev 키를 쓴다. 모든 요청을 공용 `~/.local/share/mc-diamond/jev_ledger.jsonl`에 남기고, Jev와 합친 총 **US$10** 상한 안에서 쓴다. Astra용 별도 지출 승인은 더 필요 없다. 2026-11-16 공개 요율은 입력 100만 토큰당 US$0.036, 출력 US$0.5다. #17 실측은 98요청에 요청당 평균 US$0.00066, 최대 US$0.0024였다.
 - **이미 한 것:** #17 4차에서 공통 고정 6상태와 개발 16상태를 같은 입력으로 돌렸다(추론 켬 6/6·앞 단계 13/14, 추론 끔 6/6·12/14). 이것을 §5.6 조건 (4)와 §7.4의 공통 6상태 비교로 쓴다. 비교한 7B 입력은 #17 2차였다.
-- **#20 lock 전에 할 것:**
-  - 추론 켬·끔 설정을 고정한다.
-  - 계획기 backend를 전환한다. 현재 `AstraPlanner`는 범용 HTTPS chat-completions지만 `ASTRA_API_KEY`·별도 budget 파일을 쓰고, OpenRouter `reasoning` 설정을 넘기지 못한다. Jev 키·공용 ledger·`reasoning` 설정으로 바꿔야 한다.
-  - OpenRouter가 같은 모델 ID를 여러 제공처로 라우팅하는 것(#17에서 12곳)을 고정할지 정한다. 고정하지 않으면 한계로 기록한다.
+- **#20 lock 전 할 일 세 가지(2026-11-18 사용자 지시로 완료, 근거는 DECISIONS 2026-11-18 절):**
+  - **추론 끔으로 고정.** #17 오프라인에서 앞 단계 선택은 켬 13/14, 끔 12/14로 둘 다 사전 기준(≥10/14)을 넘었다. 요청당 평균 지연은 켬 4.4초, 끔 1.2초(최대 10.9초 대 4.3초)였고 비용은 비슷했다(US$0.0006–0.0008).
+  - **backend 전환.** `astra` backend와 별도 budget 파일을 지우고 `planner.backend: deepseek`로 바꿨다. Jev 키를 쓰고, 실패를 포함한 모든 요청을 공용 ledger(`context: f_planner`)에 남긴다. 상한은 Jev와 같은 US$10 검사를 쓴다. 요청에는 temperature 0과 `reasoning.enabled=false`를 넣는다.
+  - **제공처 라우팅은 고정하지 않는다.** #17 98요청이 18곳에서 모두 성공했다. 한 곳에 고정하면 그곳 장애가 F 슬롯 실패로 이어진다. 대신 요청마다 실제 제공처를 ledger·trace에 남긴다. 제공처마다 출력이 다를 수 있다는 점은 한계로 보고한다.
 
 ## 2026-11-16 — #17 [T16] 계획기 지식 조회·입력 보완과 전후 비교의 고정 규칙(보완 후 출력 확인 전 기록)
 

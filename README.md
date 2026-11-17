@@ -100,13 +100,16 @@ uv run --extra planner mypy src tests
 
 7B/DeepSeek은 NanoJev/Jev와 같은 공통 상태(자기 상태·종류별 기억 요약 256칸·최근 방문 32개·결과 8개)와 과제·검증 오류를 받습니다. 후보/관리자 정보는 제공하지 않습니다. 로컬 입력은 생성까지 8192토큰 상한이며 초과 시 조용히 자르지 않고 실패합니다. 지식 조회는 PLAN §5.5의 조건부 후속 작업으로 현재 `knowledge=null`입니다. `planner_call`에 입력 hash·토큰·지연·응답을, 기존 `goal_decision`/`summary`에 검증 오류·각 요청 분모·목표 출처별 직접 진행을 기록합니다. 실제 API 접근 오류는 잘못된 목표와 구분해 종료하며 규칙 복구 성과로 바꾸지 않습니다.
 
-**2026-11-17 사용자 결정으로 F 계획기는 DeepSeek V4.1 Flash(OpenRouter `deepseek/deepseek-v4.1-flash-1017`, Jev 키·공용 ledger)입니다.** 아래 `astra` backend 설명은 현재 코드 기준이며, #20 lock 전에 이 모델·키·ledger·`reasoning` 설정으로 전환합니다.
+**F 계획기는 DeepSeek V4.1 Flash입니다(2026-11-17 사용자 결정, 이전 Astra).** 설정은 `planner: {backend: deepseek}` 하나입니다.
+- 모델: OpenRouter `deepseek/deepseek-v4.1-flash-1017`, temperature 0, 추론 끔(`reasoning.enabled=false`).
+- 키: Jev와 같은 `JEV_API_KEY`(또는 `~/.config/mc-diamond/jev.env`)로 읽습니다. 설정 파일에는 키를 쓰지 않습니다.
+- 비용: 매 요청 전 공용 Jev ledger의 US$10 상한을 검사합니다. 실패를 포함한 모든 요청을 `context: f_planner`로 그 ledger에 남깁니다.
+- 실패 처리: 재시도하지 않습니다. 접근 오류는 `planner_unavailable`, 그 밖의 오류는 `planner_error`로 끝내고 규칙 복구 성과로 바꾸지 않습니다.
+- 제공처 라우팅은 OpenRouter 기본값이며, 요청마다 실제 제공처를 기록합니다.
 
-Astra는 HTTPS Chat Completions 계약을 구현했습니다. PLAN의 후보는 OpenRouter `https://openrouter.ai/api/v1/chat/completions` / `openai/gpt-6-astra`이며 실제 계정 접근·버전·지원 추론 옵션·과금은 **미확인**입니다. 사용자는 제공처/model/version/endpoint/실제 지원 설정과 `rates_checked_on`, 입·출력 백만 토큰당 USD 요율을 확인한 뒤 별도 지출 승인을 해야 합니다. 키는 환경변수 `ASTRA_API_KEY`로만 읽습니다. 설정에는 키를 쓰지 않습니다.
+근거는 DECISIONS 2026-11-18 절에 있습니다.
 
-`planner.backend: astra`의 유료 실행에는 `approved: true`, `approval_reference`, `max_calls`, `max_usd`, 제공처에서 검증한 **추론·실패 과금까지 포함한 요청당 최악 금액** `request_usd_ceiling`, 지속 `budget_file`이 필요합니다. `supported_settings`는 확인한 temperature/top_p/reasoning_effort만 명시하고 미지원 값을 동일 적용했다고 가정하지 않습니다. 예약 ledger는 재생성·실패·재실행도 호출/금액 상한을 소비하며 자동 환불하지 않습니다. 같은 승인에는 같은 ledger를 사용하고 삭제·새 경로로 한도를 초기화하지 않습니다. 호출 상한은 제공처가 실제로 지키는 요청당 금액 상한을 전제로 합니다. 실제 청구는 별도 확인해야 하며 토큰×기재 요율은 추정치입니다.
-
-실제 Astra 호출은 아직 하지 않았습니다. **2026-11-09 사용자 결정으로 실제 연결·응답·지원 설정·사용량/과금·지연 검증은 추후 비교 단계에 수행하며, 미실행은 #10 종료의 장애가 아닙니다.** 연결 가능성에 대한 기대를 실제 성공으로 표시하지 않습니다. 실제 호출 직전 키/계정·별도 금액/호출 상한 승인과 제공처/버전/지원 설정/청구를 확인하는 계약은 유지합니다. 정상/오류/재생성·공통 복구는 mock 계약 검사이며 실제 Astra 성능이나 F 완료가 아닙니다. F의 Jev 행동 선택은 #12, 6상태 비교는 #17, 본 학습 전 예산/lock은 #20 책임입니다. 실제 `evaluate`의 군별 계획기 연결/lock은 후속 작업이며 현재 실제 계획기 설정으로 평가를 시작하면 거부합니다. 관측 반경32·공통 256칸 요약은 [#44](https://github.com/sion0507/Minecraft_RL/issues/44)에서 구현했습니다. 실제 검증 상태는 PROGRESS를 따릅니다. `mypy .`는 `artifacts/`의 실행 보관 사본과 `checkpoints/`의 외부 다운로드 코드를 제외하고 프로젝트 코드·테스트·진단 도구를 검사합니다. 개발 핵심 범위는 `mypy src tests`로도 확인할 수 있습니다.
+Astra는 실제로 호출하지 않았습니다. DeepSeek backend는 mock 월드 `smoke-planner` 1요청으로 실제 접근·응답·과금을 확인했습니다(2026-11-17 UTC). 정상·오류·재생성·공통 복구 테스트는 mock 계약 검사이며 F 성능이나 F 완료가 아닙니다. F의 Jev 행동 선택은 #12, 6상태 비교는 #17, 본 학습 전 예산/lock은 #20 책임입니다. 실제 `evaluate`의 군별 계획기 연결/lock은 후속 작업이며 현재 실제 계획기 설정으로 평가를 시작하면 거부합니다. 관측 반경32·공통 256칸 요약은 [#44](https://github.com/sion0507/Minecraft_RL/issues/44)에서 구현했습니다. 실제 검증 상태는 PROGRESS를 따릅니다. `mypy .`는 `artifacts/`의 실행 보관 사본과 `checkpoints/`의 외부 다운로드 코드를 제외하고 프로젝트 코드·테스트·진단 도구를 검사합니다. 개발 핵심 범위는 `mypy src tests`로도 확인할 수 있습니다.
 
 ## 공개 NanoJev smoke-model (#11 / T10)
 

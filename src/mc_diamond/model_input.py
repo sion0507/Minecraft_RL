@@ -55,7 +55,7 @@ def memory_counts(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def public_state(observation: Observation) -> dict[str, Any]:
-    """The one bounded state every planner (Qwen/Astra) and action model (NanoJev/Jev/S inputs) receives."""
+    """The one bounded state every planner (Qwen/DeepSeek) and action model (NanoJev/Jev/S inputs) receives."""
     # Revalidate copies: model_copy and later mutation must not bypass the policy boundary.
     observation = Observation.model_validate(observation.model_dump())
     state = observation.model_dump(exclude={"episode_id", "attempt_id", "obs_id", "observed_map", "visited", "history"})
