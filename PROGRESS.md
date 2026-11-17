@@ -1,5 +1,12 @@
 # 실행 기록
 
+## 2026-11-17 — 사용자 결정: F 계획기 Astra → DeepSeek V4.1 Flash
+
+- **결정:** F 계획기를 DeepSeek V4.1 Flash(OpenRouter `deepseek/deepseek-v4.1-flash-1017`)로 바꾼다. 어차피 Astra와 비슷하게 큰 외부 모델이라 F의 역할은 그대로다. 같은 Jev 키를 쓰고, 공용 ledger에 남기며, Jev와 합친 US$10 안에서 쓴다.
+- **반영:** PLAN·PRD 맨 위 결정 절(아래 "Astra"는 이 모델로 읽는다), DECISIONS, AGENTS, GLOSSARY, README, `docs/results/issue-17.md` §5.6.
+- **§5.6:** #17 4차 대조가 공통 6상태 비교로 쓰여 조건 (4)를 충족한다. 조건 (3) 미충족이라 학습은 하지 않는다.
+- **#20 lock 전에 할 일:** 추론 켬·끔 고정, `astra` backend를 Jev 키·공용 ledger·`reasoning` 설정으로 전환, 제공처 라우팅 고정 여부 결정.
+
 ## 2026-11-17 — #17 7차(재생성 피드백의 만들 수 있는 품목 목록) 채택
 
 - **사용자 결정:** 1차의 "실행 가능 판정 금지"를 재생성 피드백에 한해 풀었다. 오류가 나면 지금 만들 수 있는 미보유 품목 목록을 붙이고, 부족 재료·상한 문구도 고쳤다. 프롬프트에 한 문장을 더했다.

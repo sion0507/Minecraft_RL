@@ -1,8 +1,19 @@
 # PRD — 고정 환경의 NanoJev 행동 선택 강화학습과 A/B/J/F 비교와 S 진단
 
 문서 버전: v1.5-core-F-S
-수정일: 2026-11-09 (Astra 실제 연결의 비교 단계 이연·#10 종료와 관측 확대 후속 #44; 이전: 후보 상한 16개와 종류별 자리 배분, #38)
+수정일: 2026-11-17 (F 계획기 Astra→DeepSeek V4.1 Flash, #17; 이전 2026-11-09: Astra 실제 연결의 비교 단계 이연·#10 종료와 관측 확대 후속 #44; 이전: 후보 상한 16개와 종류별 자리 배분, #38)
 상태: 핵심 F와 7B 학습 마지막 대안을 유지하며 S C4 필수 진단·연구 동기를 보완한 명세. 실제 F·모델/API·학습·평가는 미검증.
+
+## 2026-11-17 사용자 결정 — F 계획기를 Astra에서 DeepSeek V4.1 Flash로
+
+- F의 고정 계획기를 Astra 대신 **DeepSeek V4.1 Flash**(OpenRouter `deepseek/deepseek-v4.1-flash-1017`)로 바꾼다. 사용자 판단으로, 어차피 Astra와 비슷하게 큰 외부 모델을 쓰는 것이므로 "작은 로컬 7B 대비 큰 외부 계획기 + 같은 Jev"라는 F의 역할은 그대로다. 이 문서의 아래 "Astra" 문구는 계획기 역할로서 모두 DeepSeek V4.1 Flash로 읽는다. 공개 Astra+Jev 사례 설명과 참고 코드 출처는 역사적 사실이라 그대로 둔다.
+- J↔F(Q3)는 같은 Jev 아래 7B와 DeepSeek V4.1 Flash 계획기의 차이, B↔F(Q4)는 작은 7B+RL NanoJev와 DeepSeek V4.1 Flash+기존 Jev의 전체 시스템 비교다. 결과는 "DeepSeek V4.1 Flash"로만 보고하고 Astra 결과로 쓰지 않는다.
+- **비용:** 같은 OpenRouter 계정·Jev 키를 쓴다. 모든 요청을 공용 `~/.local/share/mc-diamond/jev_ledger.jsonl`에 남기고, Jev와 합친 총 **US$10** 상한 안에서 쓴다. Astra용 별도 지출 승인은 더 필요 없다. 2026-11-16 공개 요율은 입력 100만 토큰당 US$0.036, 출력 US$0.5다. #17 실측은 98요청에 요청당 평균 US$0.00066, 최대 US$0.0024였다.
+- **이미 한 것:** #17 4차에서 공통 고정 6상태와 개발 16상태를 같은 입력으로 돌렸다(추론 켬 6/6·앞 단계 13/14, 추론 끔 6/6·12/14). 이것을 §5.6 조건 (4)와 §7.4의 공통 6상태 비교로 쓴다. 비교한 7B 입력은 #17 2차였다.
+- **#20 lock 전에 할 것:**
+  - 추론 켬·끔 설정을 고정한다.
+  - 계획기 backend를 전환한다. 현재 `AstraPlanner`는 범용 HTTPS chat-completions지만 `ASTRA_API_KEY`·별도 budget 파일을 쓰고, OpenRouter `reasoning` 설정을 넘기지 못한다. Jev 키·공용 ledger·`reasoning` 설정으로 바꿔야 한다.
+  - OpenRouter가 같은 모델 ID를 여러 제공처로 라우팅하는 것(#17에서 12곳)을 고정할지 정한다. 고정하지 않으면 한계로 기록한다.
 
 ## 2026-11-09 사용자 결정 — #10 종료와 후속 검증 시점
 
