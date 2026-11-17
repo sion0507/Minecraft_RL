@@ -1,3 +1,13 @@
+# #17 T16 계획기 지식 조회·입력 보완 완료, 7차 설정으로 마무리·PR 게시 (2026-11-17)
+
+- worktree `../Minecraft_learning-t17`, 브랜치 `feat/issue-17-planner-knowledge`(main `81652e5` 기준). 사용자 결정(2026-11-17)으로 8차 보완 없이 7차 설정으로 마무리하고 push·PR을 게시했다. 병합·#17 종료는 사용자 결정이다.
+- 결과: `docs/results/issue-17.md`. 기록: DECISIONS·PROGRESS 2026-11-16 #17 절. 원시 자료 `runs/issue-17/`(Git 제외).
+- 5차(증분 quantity)와 7차(재생성 피드백의 만들 수 있는 품목 목록) 채택: 실제 C4에서 A는 돌 곡괭이·철광석 1개까지, J는 나무 곡괭이까지 진행했다. 6차는 불채택이다. 잔여 문제는 첫 응답 오류와 목록이 보유 품목을 빼는 것이다. DeepSeek V4.1 Flash 대조는 Astra가 아니다.
+- 2026-11-17 사용자 결정: F 계획기는 Astra 대신 DeepSeek V4.1 Flash다(같은 Jev 키·공용 ledger·US$10 안). #17 4차 대조가 공통 6상태 비교다. 2026-11-18에 lock 전 설정을 끝냈다: 추론 끔, `deepseek` backend(Jev 키·공용 ledger), 라우팅 비고정.
+- 남은 사용자 결정: PR 병합·#17 종료.
+
+아래는 이전 기록이다.
+
 # #64 가려진 첫 칸 후보 제거 + `cell_unobserved` 실패 사건 (2026-11-16)
 
 생성기 수정은 PR #65로 병합했다. 후속으로 bridge가 `cell_unobserved` 정지에 `failed`를 남긴다(사용자 결정). 새 시계 fingerprint `5b14eaa5…930e` 63/63, 정보 감사·T07 tunnel·fixture 통과. 기록은 DECISIONS·PROGRESS 2026-11-16 #64 절. 다음: #17(계획기 지식·입력 보완).

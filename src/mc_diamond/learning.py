@@ -434,7 +434,7 @@ def smoke_ppo(config: EpisodeConfig, config_path: Path) -> int:
     learner: EpisodeLearner | None = None
     try:
         settings = config.model or ModelConfig()
-        if settings.mode != "sampling" or config.planner is not None and config.planner.backend == "astra":
+        if settings.mode != "sampling" or config.planner is not None and config.planner.backend == "deepseek":
             raise ValueError("PPO requires local sampling and never uses a paid external planner")
         torch.manual_seed(settings.seed)
         model = NanoJevAdapter.load((config_path.parent / settings.checkpoint).resolve())

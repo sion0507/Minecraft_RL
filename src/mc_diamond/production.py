@@ -15,6 +15,16 @@ RECIPES: list[dict[str, Any]] = json.loads(files("mc_diamond").joinpath("recipes
 FUELS = {"coal": 1600, "charcoal": 1600, **{r["item"]: 300 for r in RECIPES if r["item"].endswith("_planks")}}
 
 
+def pick_recipe(item: str, stock: dict[str, int], prefer: str = "") -> dict[str, Any]:
+    """The variant of `item` with the smallest carried shortfall (logs count as 4 planks); ties go to `prefer`d ingredients.
+
+    One choice for the executor, the validator's feedback and the planner knowledge (#17 review).
+    """
+    return min((r for r in RECIPES if r["item"] == item), key=lambda r: (sum(max(0, n - stock.get(name, 0) -
+        (stock.get(name.replace("_planks", "_log"), 0) * 4 if name.endswith("_planks") else 0))
+        for name, n in r["ingredients"].items()), not any(name.startswith(prefer) for name in r["ingredients"])))
+
+
 def generate_production_candidates(observation: Observation, goal: Goal) -> CandidateSet:
     stock = observation.inventory
     if not observation.remaining_ticks or stock.get(goal.target, 0) >= goal.quantity:
@@ -82,11 +92,8 @@ def generate_production_candidates(observation: Observation, goal: Goal) -> Cand
         missing = quantity - stock.get(item, 0)
         if missing <= 0:
             return allocate([])
-        recipes = [r for r in RECIPES if r["item"] == item]
-        if recipes:
-            recipe = min(recipes, key=lambda r: sum(max(0, n - stock.get(name, 0) -
-                (stock.get(name.replace("_planks", "_log"), 0) * 4 if name.endswith("_planks") else 0))
-                for name, n in r["ingredients"].items()))
+        if any(r["item"] == item for r in RECIPES):
+            recipe = pick_recipe(item, stock)
             quantity = min(8, math.ceil(missing / recipe["count"]) * recipe["count"])
             repeats = quantity // recipe["count"]
             for name, count in recipe["ingredients"].items():

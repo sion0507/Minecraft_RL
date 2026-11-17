@@ -235,7 +235,7 @@ def test_memory_summary_keeps_rare_resources_hazards_and_facilities_beside_abund
     # One meaning for every model: the planner and NanoJev/Jev carry the same state and summary.
     state = public_state(observation)
     assert state["memory"] == summary and "observed_map" not in state
-    planner = json.loads(messages(observation, goal, None)[1]["content"])["observation"]
+    planner = json.loads(messages(observation, goal, None, [])[1]["content"])["observation"]
     assert planner == state
     from mc_diamond.model_input import choice_input
     candidate = Candidate(candidate_id="c", action_kind="wait", params={}, max_ticks=20, stop_rule_id="elapsed",

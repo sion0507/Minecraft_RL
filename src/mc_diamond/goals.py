@@ -7,12 +7,12 @@ candidates (DECISIONS 2026-11-09 #9).
 
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
 from .navigation import PICKS, SAFE_BAND, hazard_distance
-from .production import FUELS, RECIPES
+from .production import FUELS, RECIPES, pick_recipe
 from .schema import Goal, GoalOutcome, GoalSource, Observation, PlannerSettings, StepResult
 
 FAILURE_LIMIT = 3
@@ -79,7 +79,14 @@ def _preconditions(goal: Goal, observation: Observation) -> list[str]:
                     raise GoalError("precondition", f"{goal.target} needs a carried or observed crafting_table")
                 return [f"ingredient:{name}*{count * repeats}" for name, count in recipe["ingredients"].items()] + (
                     ["facility:crafting_table"] if recipe["table"] else [])
-        raise GoalError("precondition", f"Carried ingredients cannot craft {goal.quantity} {goal.target}")
+        recipe = pick_recipe(goal.target, stock)
+        repeats = math.ceil(need / recipe["count"])
+        needs = {name: count * repeats for name, count in recipe["ingredients"].items()}
+        short = [name for name in needs if stock.get(name, 0) < needs[name]]
+        missing = ", ".join(f"{n} {needs[n] - stock.get(n, 0)} (needs {needs[n]}, held {stock.get(n, 0)})" for n in short)
+        enough = ", ".join(f"{n} (needs {needs[n]}, held {stock.get(n, 0)})" for n in needs if n not in short)
+        raise GoalError("precondition", f"Carried ingredients cannot craft {goal.quantity} {goal.target}: missing {missing}"
+                        + (f"; enough {enough}" if enough else ""))
     if goal.kind == "smelt":
         need = goal.quantity - stock.get(goal.target, 0)
         loaded = sum(f.input_count for f in observation.furnaces if f.input_item == "iron_ore") + sum(
@@ -107,12 +114,34 @@ def validate(text: str, observation: Observation, goal_id: str,
     if direction is not None and (kind != "explore" or not isinstance(direction, str)
                                   or direction not in {"north", "south", "east", "west"}):
         raise GoalError("invalid_format", "Only explore takes a direction: north, south, east or west")
+    if kind in MAX_QUANTITY:
+        # The planner says how many MORE; the goal keeps the total, so held stock is no new success (PLAN §5.1, #17 fifth step).
+        held, limit = observation.inventory.get(target, 0), MAX_QUANTITY[kind]
+        if held >= limit:  # #17 seventh step: "at most 0 more" drew quantity 0 replies
+            raise GoalError("invalid_format", f"Already holding {held} {target}, the most a {kind} goal can reach; "
+                            f"no more {target} can be requested, choose a different target")
+        if held + quantity > limit:
+            raise GoalError("invalid_format", f"Already holding {held} {target}; a {kind} goal reaches at most "
+                            f"{limit} in total, so ask for at most {limit - held} more or choose a different goal")
+        quantity += held
     goal = Goal(goal_id=goal_id, kind=kind, target=str(target), quantity=quantity,  # type: ignore[arg-type]
                 direction=direction, source=source, completion_rule_id=kind)  # type: ignore[arg-type]
-    if kind in MAX_QUANTITY and observation.inventory.get(goal.target, 0) >= quantity:
-        # Provided or earlier stock is not a new success (PLAN §5.1); the planner must ask for more.
-        raise GoalError("already_satisfied", f"Already holding {quantity} {goal.target}")
     return goal.model_copy(update={"preconditions": _preconditions(goal, observation)})
+
+
+def craftable(observation: Observation) -> str:
+    """Regeneration feedback only (#17 seventh step, user decision): not-yet-held craft/smelt targets that pass validation now."""
+    ready = []
+    for kind in ("craft", "smelt"):
+        for target in sorted(TARGETS[kind]):
+            if observation.inventory.get(target, 0):
+                continue
+            try:
+                validate(json.dumps({"kind": kind, "target": target}), observation, "craftable", "planner")
+                ready.append(f"{kind} {target}")
+            except GoalError:
+                pass
+    return f"Craftable now (not held yet): {', '.join(ready)}" if ready else "Nothing new is craftable from carried items now"
 
 
 def recovery_goal(observation: Observation, goal_id: str) -> Goal:
@@ -148,7 +177,8 @@ def completed(goal: Goal, start: Observation, step: StepResult, direct: int) -> 
                                                for cell in now.observed_map)))
 
 
-Ask = Callable[[Observation, Goal, str | None], str]  # (observation, task, error feedback) -> raw planner reply
+# (observation, task, error feedback, recent goal outcomes) -> raw planner reply
+Ask = Callable[[Observation, Goal, str | None, Sequence[GoalOutcome]], str]
 
 
 class Planning:
@@ -163,14 +193,15 @@ class Planning:
             if planner.backend != "scripted":
                 raise ValueError("Actual planner backend must be loaded before starting the episode")
             replies = iter(planner.outputs)
-            ask = lambda _observation, _task, _feedback: next(replies, "")
+            ask = lambda *_: next(replies, "")
         self.ask = ask
         self.model: str | None = planner.model if planner else None
         self.version: str | None = planner.version if planner else None
         self.counts = {"planner_initial_requests": 0, "planner_initial_errors": 0, "planner_regeneration_requests": 0,
                        "planner_regeneration_errors": 0, "rule_recoveries": 0, "goal_decisions": 0}
 
-    def decide(self, observation: Observation, trigger: str) -> tuple[Goal, dict[str, object]]:
+    def decide(self, observation: Observation, trigger: str,
+               recent: Sequence[GoalOutcome]) -> tuple[Goal, dict[str, object]]:
         self.counts["goal_decisions"] += 1
         goal_id = f"{self.task.goal_id}:{self.counts['goal_decisions']}"
         requests: list[dict[str, object]] = []
@@ -180,14 +211,14 @@ class Planning:
             feedback: str | None = None
             for kind in ("initial", "regeneration"):
                 self.counts[f"planner_{kind}_requests"] += 1
-                reply = self.ask(observation, self.task, feedback)
+                reply = self.ask(observation, self.task, feedback, recent)
                 try:
                     goal = validate(reply, observation, goal_id, "planner" if kind == "initial" else "regenerated")
                     requests.append({"kind": kind, "reply": reply, "error": None})
                     break
                 except GoalError as error:
                     self.counts[f"planner_{kind}_errors"] += 1
-                    feedback = f"{error.code}: {error}"
+                    feedback = f"{error.code}: {error}. {craftable(observation)}"
                     requests.append({"kind": kind, "reply": reply, "error": error.code, "message": str(error)})
             else:
                 self.counts["rule_recoveries"] += 1

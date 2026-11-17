@@ -33,7 +33,7 @@ Outcome = Literal["success", "failure", "error", "not_run"]
 GROUPS, TASKS, TABLES = set(get_args(Group)), set(get_args(Task)), get_args(Table)
 SNAPSHOTS = Path(__file__).resolve().parents[2] / "worlds" / "snapshots"
 SERVER_ERRORS = {"backend_error", "timeout", "protocol_error"}
-PRICED = {"J", "F"}  # Jev API calls; Astra planner costs keep their own ledger and approved cap
+PRICED = {"J", "F"}  # Jev API calls; F's DeepSeek planner shares the same key, ledger and cap (2026-11-17)
 EXTERNAL_RNG_NOTE = "Local seeds are restored on retry; external API internal randomness is not."
 
 
@@ -44,7 +44,7 @@ class EvaluationConfig(Contract):
     g4_seeds: list[int] = Field(min_length=3, max_length=3)
     fixed_seed: int = 0  # deterministic slots: A/B argmax and S
     jev_available: bool = True
-    astra_available: bool = True
+    f_planner_available: bool = True  # DeepSeek V4.1 Flash (2026-11-17, replaced Astra)
     # T11 (2026-11-10): the actual API returned complete distributions matching the documented meaning (§9.3 table).
     jev_mode: Literal["native_choice", "sampling"] = "sampling"
     budget_usd: Annotated[float, Field(ge=0)] = 10.0  # the whole Jev cap: connection, diagnostics, J/F and failures
@@ -210,7 +210,7 @@ def evaluate(config: EvaluationConfig, path: Path, groups: set[str], tasks: set[
         episode = episodes[slot.task]
         attempts: list[Attempt] = []
         unavailable = ("jev_unavailable" if slot.group in PRICED and not config.jev_available
-                       else "astra_unavailable" if slot.group == "F" and not config.astra_available else None)
+                       else "f_planner_unavailable" if slot.group == "F" and not config.f_planner_available else None)
         retry: Literal["none", "used", "not_run_budget"] = "none"
         for number in (1, 2):
             if unavailable:

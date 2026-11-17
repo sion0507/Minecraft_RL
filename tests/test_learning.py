@@ -265,7 +265,7 @@ def test_full_repeated_completed_goals_keep_bootstrap_and_no_duplicate_reward(
     fixture["steps"].append(second)
     status, output, _ = run_learning_cli(tmp_path, monkeypatch, capsys, fixture, planner={"backend": "scripted", "outputs": [
         '{"kind":"collect","target":"oak_log","quantity":1}',
-        '{"kind":"collect","target":"oak_log","quantity":2}',
+        '{"kind":"collect","target":"oak_log","quantity":1}',  # one more: total 2 (#17 fifth step)
         '{"kind":"explore","target":"space","quantity":1}']})
     assert status == 0, [r for r in output if r["type"] in {"summary", "error", "learning_summary"}]
     transitions = [r["data"] for r in output if r["type"] == "transition"]

@@ -128,9 +128,9 @@ def test_cost_stop_keeps_unrun_slots_and_an_unrun_retry_in_the_denominator(tmp_p
 
 
 def test_unavailable_reference_groups_stay_planned_as_not_run(tmp_path: Path) -> None:
-    _, output = evaluate(config(tmp_path, astra_available=False), "J,F", "C4")
+    _, output = evaluate(config(tmp_path, f_planner_available=False), "J,F", "C4")
     results = slots(output)
-    assert {r["not_run_reason"] for k, r in results.items() if "-F-" in k} == {"astra_unavailable"}
+    assert {r["not_run_reason"] for k, r in results.items() if "-F-" in k} == {"f_planner_unavailable"}
     assert {r["outcome"] for k, r in results.items() if "-J-" in k} == {"success"}
     assert kind(output, "evaluation_summary")[0]["tables"]["core_c4"]["planned"] == 10
 

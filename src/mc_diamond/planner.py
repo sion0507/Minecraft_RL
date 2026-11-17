@@ -2,30 +2,43 @@
 
 import hashlib
 import json
-import os
 import time
-import urllib.error
-import urllib.parse
-import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+from .goals import Ask
+from .jev import Post
+from .knowledge import KNOWLEDGE_HASH, KNOWLEDGE_SOURCE, lookup
 from .model_input import INPUT_HASH, memory_counts, public_state, text
 from .rpc import EpisodeError
-from .schema import AstraPlannerConfig, ErrorInfo, Goal, LocalPlannerConfig, Observation, PlannerSettings
+from .schema import (DeepSeekPlannerConfig, ErrorInfo, Goal, GoalOutcome, JevConfig, LocalPlannerConfig, Observation,
+                     PlannerSettings)
 
 PROMPT = Path(__file__).with_name("planner_prompt.txt").read_text(encoding="utf-8").strip()
 PROMPT_HASH = hashlib.sha256(PROMPT.encode()).hexdigest()
 Emit = Callable[[str, dict[str, Any]], None]
+CHAT_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
 
 
-def messages(observation: Observation, task: Goal, feedback: str | None) -> list[dict[str, str]]:
+def messages(observation: Observation, task: Goal, feedback: str | None,
+             recent: Sequence[GoalOutcome]) -> list[dict[str, str]]:
     # Revalidate at the provider boundary: mutated model_copy objects cannot smuggle administrator fields.
+    observation = Observation.model_validate(observation.model_dump())
     task = Goal.model_validate(task.model_dump())
-    payload = {"observation": public_state(observation), "task": task.model_dump(exclude={"goal_id"}), "feedback": feedback,
-               "knowledge": None}  # PLAN §5.5: retrieval is conditional, not silently added at connection time
+    recent = [GoalOutcome.model_validate(goal.model_dump()) for goal in recent]
+    payload = {"observation": public_state(observation), "task": task.model_dump(exclude={"goal_id"}),
+               "recent_goals": [goal.model_dump(exclude={"goal_id", "start_tick", "end_tick", "planner_retries"})
+                                for goal in recent],
+               "knowledge": lookup(observation, task, recent, feedback),  # PLAN §5.5, applied by #17
+               "feedback": feedback}
     return [{"role": "system", "content": PROMPT}, {"role": "user", "content": text(payload)}]
+
+
+def sent(prompt: list[dict[str, str]]) -> dict[str, Any]:
+    """Per-call log of the bounded memory and the knowledge items that went to the provider (PLAN §5.5 link)."""
+    payload = json.loads(prompt[1]["content"])
+    return {"memory": memory_counts(payload["observation"]), "knowledge": [entry["item"] for entry in payload["knowledge"]]}
 
 
 def failure(code: Literal["planner_error", "planner_unavailable", "permission_denied", "invalid_request"] = "planner_error") -> EpisodeError:
@@ -64,6 +77,7 @@ class LocalPlanner:
         self.config, self.emit = config, emit
         emit("planner_loaded", {"backend": "local_7b", "model": config.model, "version": config.version,
             "files_sha256": manifest["files_sha256"], "prompt_sha256": PROMPT_HASH, "input_rules_sha256": INPUT_HASH,
+            "knowledge_sha256": KNOWLEDGE_HASH, "knowledge_source": KNOWLEDGE_SOURCE,
             "quantization": "nf4_double_quant_bf16", "temperature": 0, "decoding": "greedy", "do_sample": False,
             "max_new_tokens": config.max_new_tokens, "context_limit": 8192,
             "device": torch.cuda.get_device_name(), "torch": torch.__version__, "cuda": torch.version.cuda,
@@ -71,15 +85,16 @@ class LocalPlanner:
             "load_seconds": time.monotonic() - started, "allocated_bytes": torch.cuda.memory_allocated(),
             "peak_allocated_bytes": torch.cuda.max_memory_allocated(), "training": False})
 
-    def __call__(self, observation: Observation, task: Goal, feedback: str | None) -> str:
+    def __call__(self, observation: Observation, task: Goal, feedback: str | None,
+                 recent: Sequence[GoalOutcome]) -> str:
         import torch
 
-        prompt = messages(observation, task, feedback)
+        prompt = messages(observation, task, feedback, recent)
         inputs = self.tokenizer.apply_chat_template(prompt, add_generation_prompt=True, tokenize=True,
             return_dict=True, return_tensors="pt").to(self.model.device)
         length = inputs["input_ids"].shape[-1]
         record = {"backend": "local_7b", "model": self.config.model, "version": self.config.version, "prompt_sha256": PROMPT_HASH,
-                  "input_tokens": length, "memory": memory_counts(json.loads(prompt[1]["content"])["observation"]),
+                  "input_tokens": length, **sent(prompt),
                   "regeneration": feedback is not None, "cost_usd": 0.0}
         if length + self.config.max_new_tokens > 8192:
             self.emit("planner_call", {**record, "error": "context_exceeded", "latency_seconds": 0.0})
@@ -99,90 +114,66 @@ class LocalPlanner:
         return reply
 
 
-class AstraPlanner:
-    def __init__(self, config: AstraPlannerConfig, budget_file: Path, emit: Emit) -> None:
-        endpoint = urllib.parse.urlsplit(config.endpoint)
-        if (endpoint.scheme != "https" or not endpoint.hostname or endpoint.username or endpoint.password
-                or endpoint.query or endpoint.fragment):
-            raise ValueError("Astra endpoint needs HTTPS without credentials/query")
-        if set(config.supported_settings) - {"temperature", "top_p", "reasoning_effort"}:
-            raise ValueError("Unsupported Astra generation setting")
-        self.config, self.budget_file, self.emit = config, budget_file, emit
-        emit("planner_loaded", {"backend": "astra", "provider": config.provider, "model": config.model, "version": config.version,
-            "endpoint": config.endpoint, "protocol": "chat_completions", "supported_settings": config.supported_settings,
-            "prompt_sha256": PROMPT_HASH, "input_rules_sha256": INPUT_HASH, "rates_checked_on": config.rates_checked_on,
-            "input_usd_per_million": config.input_usd_per_million, "output_usd_per_million": config.output_usd_per_million,
-            "max_calls": config.max_calls, "max_usd": config.max_usd, "request_usd_ceiling": config.request_usd_ceiling,
-            "approved": config.approved, "access_verified": False})
+class DeepSeekPlanner:
+    """F planner over OpenRouter chat completions with the Jev key; failed requests are ledgered and never retried."""
 
-    def __call__(self, observation: Observation, task: Goal, feedback: str | None) -> str:
-        from .planner_budget import record_cost, reserve
+    def __init__(self, config: DeepSeekPlannerConfig, jev_config: JevConfig, emit: Emit, post: Post | None = None) -> None:
+        from . import jev
 
-        if not self.config.approved or not self.config.approval_reference:
-            raise failure("permission_denied")
-        key = os.environ.get("ASTRA_API_KEY")
+        key = jev.api_key()
         if not key:
             raise failure("permission_denied")
-        prompt = messages(observation, task, feedback)
-        payload = {"model": self.config.model, "messages": prompt,
-                   "max_tokens": self.config.max_new_tokens, **self.config.supported_settings}
-        request = urllib.request.Request(self.config.endpoint, data=json.dumps(payload, allow_nan=False).encode(),
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"}, method="POST")
-        reserve(self.config, self.budget_file)
+        self.config, self.ledger, self.emit, self.key = config, jev.Ledger(jev_config), emit, key
+        self.post = post or jev.http(key, config.timeout_seconds)
+        emit("planner_loaded", {"backend": "deepseek", "provider": "openrouter", "model": config.model,
+            "reasoning": config.reasoning, "temperature": 0, "max_tokens": config.max_new_tokens, "routing": "openrouter_default",
+            "prompt_sha256": PROMPT_HASH, "input_rules_sha256": INPUT_HASH, "knowledge_sha256": KNOWLEDGE_HASH,
+            "knowledge_source": KNOWLEDGE_SOURCE, "ledger": str(self.ledger.path)})
+
+    def __call__(self, observation: Observation, task: Goal, feedback: str | None,
+                 recent: Sequence[GoalOutcome]) -> str:
+        from . import jev
+
+        self.ledger.check()
+        prompt = messages(observation, task, feedback, recent)
         started = time.monotonic()
-        report: dict[str, Any] = {"backend": "astra", "provider": self.config.provider, "model": self.config.model,
-            "version": self.config.version, "prompt_sha256": PROMPT_HASH, "regeneration": feedback is not None,
-            "memory": memory_counts(json.loads(prompt[1]["content"])["observation"]),
-            "reserved_usd": self.config.request_usd_ceiling, "usage": None, "cost_usd": None}
+        status, body = self.post(CHAT_ENDPOINT, {"model": self.config.model, "messages": prompt, "temperature": 0,
+            "max_tokens": self.config.max_new_tokens, "reasoning": {"enabled": self.config.reasoning}, "usage": {"include": True}})
+        body = body if isinstance(body, dict) else {}
+        usage: dict[str, Any] = body["usage"] if isinstance(body.get("usage"), dict) else {}
+        cost = usage.get("cost")
+        row = {"time": jev.now(), "context": "f_planner", "status": status, "model": body.get("model"),
+               "provider": body.get("provider"), "id": body.get("id"), "input_tokens": usage.get("prompt_tokens"),
+               "output_tokens": usage.get("completion_tokens"),
+               "cost_usd": cost if isinstance(cost, (int, float)) and cost >= 0 else None,
+               "latency_seconds": round(time.monotonic() - started, 3)}
+        self.ledger.record(jev.scrub(row, self.key))
+        report: dict[str, Any] = {"backend": "deepseek", **row, "prompt_sha256": PROMPT_HASH,
+                                  "regeneration": feedback is not None, **sent(prompt), "error": None}
         try:
-            opener = urllib.request.build_opener(NoRedirect())
-            with opener.open(request, timeout=self.config.timeout_seconds) as response:
-                body = json.loads(response.read(1024 * 1024 + 1))
-            if body.get("model") != self.config.model:
-                raise ValueError("Provider model mismatch")
-            reply = body["choices"][0]["message"]["content"]
-            if not isinstance(reply, str):
-                raise ValueError("Missing text content")
-            usage = body["usage"]
-            if any(type(usage.get(k)) is not int or usage[k] < 0 for k in ("prompt_tokens", "completion_tokens")):
-                raise ValueError("Missing token usage")
-            cost = (usage["prompt_tokens"] * self.config.input_usd_per_million
-                    + usage["completion_tokens"] * self.config.output_usd_per_million) / 1_000_000
-            report.update(usage={k: usage[k] for k in ("prompt_tokens", "completion_tokens")}, cost_usd=cost,
-                          response_model=body["model"], reply=reply.replace(key, "[REDACTED]"))
-            record_cost(self.config, self.budget_file, cost)
-            if cost > self.config.request_usd_ceiling:
-                raise ValueError("Provider violated the approved request ceiling")
+            if status != 200:
+                report["error"] = jev.scrub(body.get("error"), self.key)
+                raise failure("planner_unavailable" if status in jev.ACCESS | jev.TRANSIENT else "planner_error")
+            try:
+                reply = body["choices"][0]["message"]["content"]
+            except (KeyError, IndexError, TypeError):
+                reply = None
+            if body.get("model") != self.config.model or not isinstance(reply, str):
+                report["error"] = "provider_error"
+                raise failure()
+            report["reply"] = reply.replace(self.key, "[REDACTED]")
             return str(report["reply"])
-        except urllib.error.HTTPError as error:
-            report["http_status"] = error.code
-            unavailable = error.code in {401, 402, 403, 404, 408, 429} or error.code >= 500
-            report["error"] = "access_unavailable" if unavailable else "request_error"
-            raise failure("planner_unavailable" if unavailable else "planner_error") from None
-        except (urllib.error.URLError, TimeoutError):
-            report["error"] = "access_unavailable"
-            raise failure("planner_unavailable") from None
-        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-            report["error"] = "provider_error"
-            raise failure() from None
         finally:
-            report["latency_seconds"] = time.monotonic() - started
             self.emit("planner_call", report)
 
 
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
-        # Credentials stay on the explicitly approved endpoint.
-        return None
-
-
-def load_planner(config: PlannerSettings, config_path: Path, emit: Emit) -> Callable[[Observation, Goal, str | None], str]:
+def load_planner(config: PlannerSettings, config_path: Path, emit: Emit, jev: JevConfig | None = None) -> Ask:
     if config.backend == "scripted":
         replies = iter(config.outputs)
-        return lambda _observation, _task, _feedback: next(replies, "")
+        return lambda *_: next(replies, "")
     try:
         if config.backend == "local_7b":
             return LocalPlanner(config, (config_path.parent / config.checkpoint).resolve(), emit)
-        return AstraPlanner(config, (config_path.parent / config.budget_file).resolve(), emit)
+        return DeepSeekPlanner(config, jev or JevConfig(), emit)
     except (ImportError, OSError, ValueError, RuntimeError):
         raise failure() from None
