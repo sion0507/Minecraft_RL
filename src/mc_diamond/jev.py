@@ -4,6 +4,7 @@ J and F share this selector, its settings, mapping, retries and fallback; F only
 including failures and retries, goes to one append-only ledger that holds the whole Jev cap.
 """
 
+import fcntl
 import json
 import math
 import os
@@ -83,14 +84,20 @@ class Ledger:
     def entries(self) -> list[dict[str, Any]]:
         if not self.path.exists():
             return []
-        return [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        requests: dict[int | str, dict[str, Any]] = {}
+        for index, line in enumerate(self.path.read_text(encoding="utf-8").splitlines()):
+            if line.strip():
+                row = json.loads(line)
+                requests[row.get("training_request_id", index)] = row
+        return list(requests.values())
 
     def totals(self) -> dict[str, Any]:
         rows = self.entries()
         confirmed = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
         unconfirmed = len(rows) - len(confirmed)
         return {"requests": len(rows), "confirmed_usd": sum(confirmed), "unconfirmed_requests": unconfirmed,
-                "charged_usd": sum(confirmed) + unconfirmed * self.config.max_call_usd,
+                "charged_usd": sum(confirmed) + sum(r.get("reserved_usd", self.config.max_call_usd)
+                                                    for r in rows if r.get("cost_usd") is None),
                 "cap_usd": self.config.cap_usd, "reserve_usd": self.config.reserve_usd}
 
     def check(self) -> None:
@@ -100,10 +107,16 @@ class Ledger:
                 f"Jev ledger {totals['charged_usd']:.6f} + next {self.config.max_call_usd} exceeds cap "
                 f"{self.config.cap_usd} - reserve {self.config.reserve_usd}")))
 
-    def record(self, row: dict[str, Any]) -> None:
+    def record(self, row: dict[str, Any], *, reserve: bool = False) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            if reserve:
+                self.check()
             handle.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+            if "training_request_id" in row:
+                handle.flush()
+                os.fsync(handle.fileno())
 
 
 def request_body(model: str, state: str, criteria: dict[str, str]) -> dict[str, Any]:

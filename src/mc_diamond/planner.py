@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Literal
+from uuid import uuid4
 
 from .goals import Ask
 from .jev import Post
@@ -117,13 +118,15 @@ class LocalPlanner:
 class DeepSeekPlanner:
     """F planner over OpenRouter chat completions with the Jev key; failed requests are ledgered and never retried."""
 
-    def __init__(self, config: DeepSeekPlannerConfig, jev_config: JevConfig, emit: Emit, post: Post | None = None) -> None:
+    def __init__(self, config: DeepSeekPlannerConfig, jev_config: JevConfig, emit: Emit, post: Post | None = None,
+                 *, training_run_id: str | None = None) -> None:
         from . import jev
 
         key = jev.api_key()
         if not key:
             raise failure("permission_denied")
         self.config, self.ledger, self.emit, self.key = config, jev.Ledger(jev_config), emit, key
+        self.training_run_id = training_run_id
         self.post = post or jev.http(key, config.timeout_seconds)
         emit("planner_loaded", {"backend": "deepseek", "provider": "openrouter", "model": config.model,
             "reasoning": config.reasoning, "temperature": 0, "max_tokens": config.max_new_tokens, "routing": "openrouter_default",
@@ -134,15 +137,23 @@ class DeepSeekPlanner:
                  recent: Sequence[GoalOutcome]) -> str:
         from . import jev
 
-        self.ledger.check()
+        if self.training_run_id is None:
+            self.ledger.check()
         prompt = messages(observation, task, feedback, recent)
+        lineage = {}
+        if self.training_run_id is not None:
+            lineage = {"training_run_id": self.training_run_id, "attempt_id": observation.attempt_id,
+                       "training_request_id": uuid4().hex, "reserved_usd": self.ledger.config.max_call_usd}
+            # A lost response still occupies budget. The final ledger row supersedes this reservation by request ID.
+            self.ledger.record({**lineage, "time": jev.now(), "context": "f_planner", "model": self.config.model,
+                                "status": None, "cost_usd": None}, reserve=True)
         started = time.monotonic()
         status, body = self.post(CHAT_ENDPOINT, {"model": self.config.model, "messages": prompt, "temperature": 0,
             "max_tokens": self.config.max_new_tokens, "reasoning": {"enabled": self.config.reasoning}, "usage": {"include": True}})
         body = body if isinstance(body, dict) else {}
         usage: dict[str, Any] = body["usage"] if isinstance(body.get("usage"), dict) else {}
         cost = usage.get("cost")
-        row = {"time": jev.now(), "context": "f_planner", "status": status, "model": body.get("model"),
+        row = {**lineage, "time": jev.now(), "context": "f_planner", "status": status, "model": body.get("model"),
                "provider": body.get("provider"), "id": body.get("id"), "input_tokens": usage.get("prompt_tokens"),
                "output_tokens": usage.get("completion_tokens"),
                "cost_usd": cost if isinstance(cost, (int, float)) and cost >= 0 else None,
@@ -167,13 +178,14 @@ class DeepSeekPlanner:
             self.emit("planner_call", report)
 
 
-def load_planner(config: PlannerSettings, config_path: Path, emit: Emit, jev: JevConfig | None = None) -> Ask:
+def load_planner(config: PlannerSettings, config_path: Path, emit: Emit, jev: JevConfig | None = None,
+                 *, training_run_id: str | None = None) -> Ask:
     if config.backend == "scripted":
         replies = iter(config.outputs)
         return lambda *_: next(replies, "")
     try:
         if config.backend == "local_7b":
             return LocalPlanner(config, (config_path.parent / config.checkpoint).resolve(), emit)
-        return DeepSeekPlanner(config, jev or JevConfig(), emit)
+        return DeepSeekPlanner(config, jev or JevConfig(), emit, training_run_id=training_run_id)
     except (ImportError, OSError, ValueError, RuntimeError):
         raise failure() from None

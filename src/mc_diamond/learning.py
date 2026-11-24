@@ -58,6 +58,7 @@ class Transition:
     next_obs_id: str
     trace_break: bool = False
     next_state: State | None = None
+    cancelled: bool = False
 
     def __post_init__(self) -> None:
         if (not all(math.isfinite(v) for v in [self.old_value, self.reward, self.discount, self.next_value])
@@ -260,10 +261,11 @@ class PPO:
 class EpisodeLearner:
     def __init__(self, model: NanoJevAdapter, config: PPOConfig, seed: int, *, flush_on_finish: bool = True,
                  critic_warmup: int = 0, discovery_reward: float = 0., pilot_signal: bool = False,
-                 table_rate: float | None = None) -> None:
+                 table_rate: float | None = None, warmup_decisions: int | None = None) -> None:
         # The first `critic_warmup` rollouts train the value head only: the new critic's first targets are far off.
         self.model, self.actor_config, self.critic_warmup = model, config, critic_warmup
-        self.config = config.model_copy(update={"critic_only": True}) if critic_warmup else config
+        self.warmup_remaining = warmup_decisions
+        self.config = config.model_copy(update={"critic_only": True}) if critic_warmup or warmup_decisions else config
         self.ppo = PPO(model, self.config)
         self.generator = torch.Generator(device=next(model.parameters()).device).manual_seed(seed)
         self.rows: list[Transition] = []
@@ -287,6 +289,12 @@ class EpisodeLearner:
     def needs_bootstrap(self) -> bool:
         return self.pending is not None
 
+    def rollout_ready(self) -> bool:
+        if self.warmup_remaining is None:
+            return len(self.rows) >= self.config.rollout
+        size = min(self.config.rollout, self.warmup_remaining or self.config.rollout)
+        return sum(not row.cancelled for row in self.rows) >= size
+
     def reset(self, observation: Observation) -> None:
         if self.pending is not None:
             raise ValueError("Finish the previous episode before resetting the reward ledger")
@@ -308,7 +316,7 @@ class EpisodeLearner:
             self.append(replace(self.pending, next_value=float(values[self.reward_kind]), next_state=state))
             self.pending = None
         # Update before sampling the next action, so its logprob belongs to the new policy.
-        if len(self.rows) >= self.config.rollout:
+        if self.rollout_ready():
             self.update()
         self.current = state
 
@@ -343,7 +351,7 @@ class EpisodeLearner:
             else "fallback" if not own else None)
         row = Transition(state, selection.candidate_id if offered else None, selection.logprob if own else None,
             float(values[self.reward_kind]), reward.discounted, reward.discount, 0., not reward.terminal, not step.cancelled,
-            actor, valid, step.observation.obs_id, trace_break=step.cancelled or selection.fallback)
+            actor, valid, step.observation.obs_id, trace_break=step.cancelled or selection.fallback, cancelled=step.cancelled)
         if row.bootstrap and valid:
             self.pending = row
         else:
@@ -402,9 +410,13 @@ class EpisodeLearner:
                 self.ppo.config = self.config.model_copy(update={"gae_lambda": 1.})
                 report = {**self.ppo.update(self.rows), "baseline": "table", "value_rows": value_rows}
                 self.ppo.config = self.config
+            if self.warmup_remaining is not None:
+                decisions = sum(not row.cancelled for row in self.rows)
+                report["collected_decisions"] = decisions
+                self.warmup_remaining = max(0, self.warmup_remaining - decisions)
             self.update_reports.append(report)
             self.updates += bool(report["valid_transitions"])
-            if self.updates >= self.critic_warmup:
+            if self.warmup_remaining == 0 or (self.warmup_remaining is None and self.updates >= self.critic_warmup):
                 self.config = self.ppo.config = self.actor_config
             emit("ppo_update", {"update": self.updates, **report})
             self.rows.clear()
@@ -414,7 +426,7 @@ class EpisodeLearner:
             # No reliable next goal/candidates: retain diagnostics, exclude the incomplete transition.
             self.append(replace(self.pending, valid=False, actor_valid=False, bootstrap=False, trace=False))
             self.pending = None
-        if self.flush_on_finish or len(self.rows) >= self.config.rollout:
+        if self.flush_on_finish or self.rollout_ready():
             self.update()
 
 

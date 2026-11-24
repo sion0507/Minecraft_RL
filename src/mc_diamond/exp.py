@@ -10,7 +10,7 @@ import json
 import random
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,7 @@ from typing import Any
 import yaml
 
 from . import navigation
-from .episode import emit, error_summary, run_episode
+from .episode import emit, error_summary, run_episode, verify_reset
 from .evaluation import SERVER_ERRORS, bridge_command
 from .goals import Ask
 from .rpc import EpisodeError, RpcSession
@@ -47,16 +47,26 @@ def write_json(path: Path, data: Any) -> None:
 
 
 def run_one(config: EpisodeConfig, path: Path, directory: Path, identity: str, number: int,
-            select: Selector, learner: Any = None, planner: Ask | None = None) -> dict[str, Any]:
+            select: Selector, learner: Any = None, planner: Ask | None = None, *, decision_limit: int | None = None,
+            milestone: tuple[int, Callable[[], None]] | None = None,
+            after_reset: Callable[[], None] | None = None, reset_after_limit: bool = False) -> dict[str, Any]:
     attempt_id = f"{identity}:{number}"
     started = time.monotonic()
     trace = directory / f"{identity}-{number}.jsonl.gz"
     with gzip.open(trace, "xt", encoding="utf-8", compresslevel=1) as handle, redirect_stdout(handle):
         try:
             with RpcSession(bridge_command(config, path), config.rpc_timeout_seconds) as session:
-                summary = run_episode(config, session.policy(), lambda: session.reset(identity, attempt_id), identity,
+                environment = session.policy()
+                summary = run_episode(config, environment, lambda: session.reset(identity, attempt_id), identity,
                                       attempt_id, macros=True, select=select, verification=session.verification_log,
-                                      learning=learner, planner=planner)
+                                      learning=learner, planner=planner, decision_limit=decision_limit, milestone=milestone,
+                                      after_reset=after_reset)
+                if reset_after_limit and summary.error is None and not summary.invalid and summary.decisions == decision_limit:
+                    boundary_id = f"{identity}-boundary"
+                    boundary_attempt = f"{boundary_id}:{number}"
+                    initial = session.reset(boundary_id, boundary_attempt)
+                    verify_reset(initial, environment.observe(), boundary_id, boundary_attempt)
+                    emit("boundary_reset", initial)
         except (EpisodeError, OSError, ValueError, RuntimeError) as failure:
             error = failure.error if isinstance(failure, EpisodeError) else ErrorInfo(code="invalid_step", message=str(failure))
             emit("error", error)
