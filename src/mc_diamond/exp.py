@@ -7,10 +7,11 @@ Not the locked main training: public NanoJev heads, pilot rewards, results never
 import argparse
 import gzip
 import json
+import os
 import random
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import redirect_stdout
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,7 @@ from typing import Any
 import yaml
 
 from . import navigation
-from .episode import emit, error_summary, run_episode
+from .episode import emit, error_summary, run_episode, verify_reset
 from .evaluation import SERVER_ERRORS, bridge_command
 from .goals import Ask
 from .rpc import EpisodeError, RpcSession
@@ -40,23 +41,56 @@ class UniformSelector:
                       probabilities={c.candidate_id: share for c in saved.candidates})
 
 
-def write_json(path: Path, data: Any) -> None:
+def sync_directory(path: Path) -> None:
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def write_json(path: Path, data: Any, *, durable: bool = False) -> None:
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False, indent=1) + "\n", encoding="utf-8")
+    with temporary.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, ensure_ascii=False, allow_nan=False, indent=1) + "\n")
+        if durable:
+            handle.flush()
+            os.fsync(handle.fileno())
     temporary.replace(path)
+    if durable:
+        sync_directory(path.parent)
 
 
 def run_one(config: EpisodeConfig, path: Path, directory: Path, identity: str, number: int,
-            select: Selector, learner: Any = None, planner: Ask | None = None) -> dict[str, Any]:
+            select: Selector, learner: Any = None, planner: Ask | None = None, *, decision_limit: int | None = None,
+            milestone: tuple[int, Callable[[], None]] | None = None,
+            after_reset: Callable[[], None] | None = None, reset_after_limit: bool = False,
+            step_journal: Path | None = None) -> dict[str, Any]:
     attempt_id = f"{identity}:{number}"
     started = time.monotonic()
     trace = directory / f"{identity}-{number}.jsonl.gz"
     with gzip.open(trace, "xt", encoding="utf-8", compresslevel=1) as handle, redirect_stdout(handle):
         try:
-            with RpcSession(bridge_command(config, path), config.rpc_timeout_seconds) as session:
-                summary = run_episode(config, session.policy(), lambda: session.reset(identity, attempt_id), identity,
+            command = bridge_command(config, path)
+            if step_journal is not None:
+                if config.backend != "mock":
+                    raise ValueError("This backend cannot journal executed steps")
+                with step_journal.open("xb"):
+                    pass
+                sync_directory(step_journal.parent)
+                command += ["--step-journal", str(step_journal)]
+            with RpcSession(command, config.rpc_timeout_seconds) as session:
+                environment = session.policy()
+                summary = run_episode(config, environment, lambda: session.reset(identity, attempt_id), identity,
                                       attempt_id, macros=True, select=select, verification=session.verification_log,
-                                      learning=learner, planner=planner)
+                                      learning=learner, planner=planner, decision_limit=decision_limit, milestone=milestone,
+                                      after_reset=after_reset)
+                if reset_after_limit and summary.error is None and not summary.invalid and summary.decisions == decision_limit:
+                    boundary_id = f"{identity}-boundary"
+                    boundary_attempt = f"{boundary_id}:{number}"
+                    initial = session.reset(boundary_id, boundary_attempt)
+                    verify_reset(initial, environment.observe(), boundary_id, boundary_attempt)
+                    emit("boundary_reset", initial)
         except (EpisodeError, OSError, ValueError, RuntimeError) as failure:
             error = failure.error if isinstance(failure, EpisodeError) else ErrorInfo(code="invalid_step", message=str(failure))
             emit("error", error)
@@ -66,6 +100,7 @@ def run_one(config: EpisodeConfig, path: Path, directory: Path, identity: str, n
             "reason": summary.reason, "error_code": summary.error.code if summary.error else None,
             "error": summary.error.message if summary.error else None,
             "active_ticks": summary.active_ticks, "decisions": summary.decisions, "selections": summary.selection_requests,
+            "unreturned_selections": max(0, summary.selection_requests - summary.decisions - summary.cancelled_selections),
             "reward_total": summary.reward_total, "actor_transitions": summary.actor_transitions, "acquired": summary.direct_acquired, "crafted": summary.direct_crafted,
             "subgoals": [{"goal": o.goal_id, "completed": o.completed, "end_tick": o.end_tick, "macros": o.macros}
                          for o in summary.goal_outcomes],

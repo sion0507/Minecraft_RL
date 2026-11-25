@@ -144,11 +144,18 @@ def forced_wait_candidate(observation: Observation) -> Candidate:
         source_obs_id=observation.obs_id, description="Wait when no candidate is available")
 
 
+def verify_reset(initial: Observation, observed: Observation, episode_id: str, attempt_id: str) -> None:
+    if observed != initial or (initial.episode_id, initial.attempt_id) != (episode_id, attempt_id):
+        raise EpisodeError(ErrorInfo(code="protocol_error", message="Reset/observe state or identity mismatch"))
+
+
 def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
                 reset: Callable[[], Observation], episode_id: str, attempt_id: str,
                 *, movement: bool = False, macros: bool = False, select: Selector = first_candidate,
                 verification: Callable[[], dict[str, Any]] | None = None, planner: Ask | None = None,
-                learning: LearningObserver | None = None) -> EpisodeSummary:
+                learning: LearningObserver | None = None, decision_limit: int | None = None,
+                milestone: tuple[int, Callable[[], None]] | None = None,
+                after_reset: Callable[[], None] | None = None) -> EpisodeSummary:
     """`verification` reads the administrator log only after the last decision, so no policy input can see it.
 
     `config.goal` is the task. Without a planner it is also the one fixed goal, re-adopted at every replan trigger.
@@ -191,6 +198,9 @@ def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
     clock_mode: Literal["mock", "paused", "realtime", "unverified"] = "mock" if config.backend == "mock" else "unverified"
     try:
         initial = reset()
+        emit("reset", initial)
+        observation = environment.observe()
+        verify_reset(initial, observation, episode_id, attempt_id)
         provided_inventory = dict(initial.inventory)
         if learning is not None:
             learning.reset(initial)
@@ -200,11 +210,9 @@ def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
             evaluation_rewards = RewardLedger(initial, discovery_reward=config.discovery_reward, pilot_signal=config.pilot_signal,
                                               tick_cost=config.pilot_tick_cost)
         start = initial
-        emit("reset", initial)
-        observation = environment.observe()
-        if observation != initial:
-            raise EpisodeError(ErrorInfo(code="protocol_error", message="Reset/observe state mismatch"))
-        while selection_requests < config.max_decisions:
+        if after_reset is not None:
+            after_reset()
+        while selection_requests < config.max_decisions and (decision_limit is None or decisions < decision_limit):
             if observation.episode_id != episode_id or observation.attempt_id != attempt_id:
                 raise EpisodeError(ErrorInfo(code="protocol_error", message="Episode/attempt ID mismatch"))
             active_ticks = observation.active_ticks
@@ -229,6 +237,9 @@ def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
             emit("candidates", saved)
             if learning is not None:
                 learning.begin(observation, goal, saved)
+            if milestone is not None and decisions == milestone[0]:
+                milestone[1]()
+                milestone = None
             if saved.candidates:
                 asked = time.monotonic()
                 selection = select(observation, goal, saved, tuple(failures))
@@ -246,6 +257,8 @@ def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
             emit("selection", selection)
             selection_requests += 1
             step = environment.step(candidate)
+            if after_reset is not None:
+                emit("step_received", {"cancelled": step.cancelled, "actual_ticks": step.actual_ticks})
             decisions += not step.cancelled
             cancelled_selections += step.cancelled
             if (step.observation.episode_id != episode_id or step.observation.attempt_id != attempt_id
@@ -360,6 +373,10 @@ def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
             stalled = stalled + 1 if step.actual_ticks <= 1 and not step.cancelled and unchanged == [
                 observation.position, observation.map_version, observation.inventory, observation.tool_durability] else 0
             observation = step.observation
+            if (learning is not None and not invalid
+                    and (decisions == decision_limit or (milestone is not None and decisions == milestone[0]))
+                    and not reward_record["transition_valid"]):
+                raise EpisodeError(ErrorInfo(code="invalid_step", message="Training checkpoint requires a valid transition"))
             if terminated or truncated or invalid:
                 break
             if macros and done and learning is None:
@@ -392,6 +409,8 @@ def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
         clock_mode, pause_verified = "unverified", False
     if learning is not None:
         learning.finish()
+    if milestone is not None and decisions == milestone[0] and error is None and not invalid:
+        milestone[1]()
     if active is not None:
         outcomes.append(active.outcome(active_ticks, reason))
     summary = EpisodeSummary(

@@ -1,6 +1,9 @@
 """T17 (#18): local block allocation, the local return table on the main learner, and the mock local -> full run."""
 
+import copy
+import gzip
 import json
+import os
 import sys
 from dataclasses import replace
 from pathlib import Path
@@ -151,6 +154,9 @@ def write_task(directory: Path, name: str, *, objective: str = "local", succeeds
                                "tool": "wooden_pickaxe",
                                "observed_map": [{**cell, "block": "stone"} for cell in initial["observed_map"]]}
         step["stop_evidence"] = [f"obs-{i}", step["reason"]]
+        if i == 1 and fixture and fixture.get("cancel_first"):
+            step.update(cancelled=True, reason="cancelled_reselect", events=[{"kind": "wait", "source": "mock"}],
+                        stop_evidence=["obs-1", "cancelled_reselect"])
         steps.append(step)
     (directory / f"{name}.json").write_text(json.dumps({"initial": initial, "steps": steps, **(fixture or {})}))
     path = directory / f"{name}.yaml"
@@ -160,7 +166,8 @@ def write_task(directory: Path, name: str, *, objective: str = "local", succeeds
 
 
 def train(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
-          fixtures: dict[str, dict[str, object]] | None = None) -> tuple[int, dict[str, Any], dict[str, Any], Any]:
+          fixtures: dict[str, dict[str, object]] | None = None, *, c4_settings: dict[str, Any] | None = None,
+          **settings: object) -> tuple[int, dict[str, Any], dict[str, Any], Any]:
     pytest.importorskip("torch")
     from mc_diamond.cli import main
     from mc_diamond.nanojev import NanoJevAdapter, parameter_hash
@@ -176,14 +183,18 @@ def train(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captur
 
     model.tokenizer = Tokenizer()
     # Replace only the unavailable downloaded model boundary; RPC, candidates, rewards, the table and PPO are real.
-    monkeypatch.setattr(NanoJevAdapter, "load", classmethod(lambda cls, root: model))
+    first = [model]
+    public = copy.deepcopy(model)
+    monkeypatch.setattr(NanoJevAdapter, "load", classmethod(lambda cls, root: first.pop() if first else copy.deepcopy(public)))
     for task in TASKS:  # G2 never reaches its goal: its failure rate draws the free blocks
         write_task(tmp_path, task, succeeds=task != "G2", fixture=(fixtures or {}).get(task))
-    write_task(tmp_path, "C4", objective="full")
+    c4 = write_task(tmp_path, "C4", objective="full", fixture=(fixtures or {}).get("C4"))
+    if c4_settings is not None:
+        c4.write_text(yaml.safe_dump({**yaml.safe_load(c4.read_text()), **c4_settings}))
     config = tmp_path / "curriculum.yaml"
     config.write_text(yaml.safe_dump({"tasks": {task: f"{task}.yaml" for task in TASKS}, "full": "C4.yaml",
         "local_decisions": 256, "first_block": 32, "block": 32, "g4_minimum": 96, "full_decisions": 96,
-        "full_warmup_rollouts": 2, "ppo": {"rollout": 16}}))
+        "full_warmup_rollouts": 2, "ppo": {"rollout": 16}, **settings}))
     initial = {"backbone": parameter_hash(model.backbone), "choice": parameter_hash(model.choice)}
     monkeypatch.setattr(sys, "argv", ["mc-diamond", "train", "--config", str(config), "--output", str(tmp_path / "run")])
     status = main()
@@ -192,6 +203,242 @@ def train(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captur
     summary = json.loads((tmp_path / "run" / "summary.json").read_text())
     assert parameter_hash(model.backbone) == initial["backbone"] and last["data"]["phase"] == summary["phase"]
     return status, summary, initial, model
+
+
+def test_train_saves_the_exact_full_midpoint_without_resetting_and_bootstraps_the_final_cut(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    status, summary, _, _ = train(tmp_path, monkeypatch, capsys, full_decisions=94, diagnostic_runs=1)
+    assert status == 0
+    candidates = summary["checkpoint_candidates"]
+    assert [(key, candidates[key]["decisions"]) for key in ("local", "full_mid", "final")] == [
+        ("local", 256), ("full_mid", 47), ("final", 94)]
+    assert all(Path(value["path"]).is_file() for value in candidates.values())
+    full = [row for row in summary["episodes"] if row["phase"] == "full"]
+    assert [row["decisions"] for row in full] == [32, 32, 30]
+    assert candidates["full_mid"]["attempt_id"] == full[1]["attempt_id"]
+    assert len(summary["full"]["updates"]) == 6
+    with gzip.open(full[-1]["trace"], "rt") as handle:
+        trace = list(map(json.loads, handle))
+    transitions = [entry["data"] for entry in trace if entry["type"] == "transition"]
+    assert full[-1]["reason"] == "decision_limit" and not full[-1]["success"]
+    assert transitions[-1]["bootstrap"] and transitions[-1]["next_state"] is not None
+    reset, = [entry["data"] for entry in trace if entry["type"] == "boundary_reset"]
+    assert reset["active_ticks"] == 0 and reset["attempt_id"] != full[-1]["attempt_id"]
+
+
+def test_full_warmup_counts_returned_decisions_and_still_flushes_a_midpoint_inside_warmup(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    status, summary, _, _ = train(tmp_path, monkeypatch, capsys, {"C4": {"cancel_first": True}},
+        local_decisions=36, first_block=9, block=9, g4_minimum=9, diagnostic_runs=1, full_decisions=58)
+    assert status == 0 and summary["checkpoint_candidates"]["full_mid"]["decisions"] == 29
+    full = [row for row in summary["episodes"] if row["phase"] == "full"]
+    assert [(row["decisions"], row["selections"]) for row in full] == [(31, 32), (27, 28)]
+    warmup = [update for update in summary["full"]["updates"] if update["config"]["critic_only"]]
+    assert [update["collected_decisions"] for update in warmup] == [16, 13, 3]
+    assert sum(update["valid_transitions"] for update in warmup) == 34
+    assert all(not update["actor_transitions"] and not update["choice_changed"] for update in warmup)
+
+
+@pytest.mark.parametrize("in_flight", [True, False])
+def test_train_preserves_the_discarded_provider_charge_even_without_a_planner_trace(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], in_flight: bool) -> None:
+    from mc_diamond import curriculum, jev
+    from mc_diamond.schema import JevConfig
+
+    ledger = tmp_path / "jev_ledger.jsonl"
+    original_init = jev.Ledger.__init__
+
+    def init_ledger(self: Any, config: JevConfig) -> None:
+        assert config.ledger == JevConfig().ledger and config.cap_usd == .4 and config.max_call_usd == .4
+        original_init(self, config.model_copy(update={"ledger": str(ledger)}))
+
+    def post(*_args: Any) -> tuple[int, dict[str, Any]]:
+        if in_flight:
+            raise KeyboardInterrupt
+        return 200, {"model": "deepseek/deepseek-v4.1-flash-1017", "usage": {"cost": .0025}}
+
+    emit = getattr(curriculum, "emit")
+
+    def trace(kind: str, data: Any) -> None:
+        if kind == "planner_call":
+            raise KeyboardInterrupt
+        emit(kind, data)
+
+    monkeypatch.setattr(jev, "api_key", lambda: "test-only-key")
+    monkeypatch.setattr(jev, "http", lambda *_args: post)
+    monkeypatch.setattr(jev.Ledger, "__init__", init_ledger)
+    monkeypatch.setattr(jev, "shared_ledger_path", lambda: ledger)
+    monkeypatch.setattr(curriculum, "emit", trace)
+    budget = {"cap_usd": .4, "max_call_usd": .4}
+    status, summary, _, _ = train(tmp_path, monkeypatch, capsys, local_decisions=36, first_block=9, block=9,
+        g4_minimum=9, diagnostic_runs=1, full_decisions=42, full_warmup_rollouts=1,
+        c4_settings={"planner": {"backend": "deepseek"}, "jev": budget})
+    assert status == 130
+    totals = jev.Ledger(JevConfig.model_validate(budget)).totals()
+    assert totals["requests"] == summary["discarded_attempts"]["api_calls"] == 1
+    assert totals["unconfirmed_requests"] == summary["discarded_attempts"]["api_unconfirmed_calls"] == int(in_flight)
+    assert totals["charged_usd"] == summary["discarded_attempts"]["api_charged_usd"] == (.4 if in_flight else .0025)
+
+
+@pytest.mark.parametrize("fault", ["collect", "update", "save", "abrupt", "reset", "midpoint", "final"])
+def test_train_resume_rolls_back_the_attempt_but_preserves_its_execution(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fault: str) -> None:
+    torch = pytest.importorskip("torch")
+    from mc_diamond import curriculum, episode
+    from mc_diamond.cli import main
+    from mc_diamond.nanojev import parameter_hash
+
+    options: dict[str, Any] = {"local_decisions": 36, "first_block": 9, "block": 9, "g4_minimum": 9,
+                              "diagnostic_runs": 1, "full_decisions": 42, "full_warmup_rollouts": 1,
+                              "ppo": {"rollout": 16}}
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    status, reference, _, _ = train(clean, monkeypatch, capsys, **options)
+    assert status == 0
+    interrupted = tmp_path / "interrupted"
+    interrupted.mkdir()
+    fired = False
+    episode_id = ""
+    checkpoints = 0
+
+    def interrupt() -> None:
+        nonlocal fired
+        if not fired:
+            fired = True
+            raise KeyboardInterrupt
+
+    emit = episode.emit
+    trainer_emit = getattr(curriculum, "emit")
+    adam_step = torch.optim.Adam.step
+    replace_file = os.replace
+
+    def trace(kind: str, data: Any) -> None:
+        nonlocal episode_id
+        emit(kind, data)
+        if kind == "reset":
+            episode_id = data.episode_id
+            if fault == "reset" and episode_id.startswith("local-G3"):
+                interrupt()
+        if fault == "collect" and kind == "reward" and episode_id.startswith("local-G2"):
+            interrupt()
+
+    def checkpoint_event(kind: str, data: Any) -> None:
+        trainer_emit(kind, data)
+        if kind == "checkpoint_candidate" and (fault, data["label"]) in {("midpoint", "full_mid"), ("final", "final")}:
+            interrupt()
+
+    def update(optimizer: Any, *args: Any, **kwargs: Any) -> Any:
+        result = adam_step(optimizer, *args, **kwargs)
+        if fault == "update":
+            interrupt()
+        return result
+
+    def replace_path(source: Any, target: Any, **kwargs: Any) -> None:
+        nonlocal checkpoints
+        if fault in {"save", "abrupt"} and Path(target).name == "recovery.pt":
+            checkpoints += 1
+            if checkpoints == 3:
+                if fault == "abrupt":
+                    raise SystemExit(99)
+                interrupt()
+        replace_file(source, target, **kwargs)
+
+    monkeypatch.setattr(episode, "emit", trace)
+    monkeypatch.setattr(curriculum, "emit", checkpoint_event)
+    monkeypatch.setattr(torch.optim.Adam, "step", update)
+    monkeypatch.setattr(os, "replace", replace_path)
+    if fault == "abrupt":
+        with pytest.raises(SystemExit, match="99"):
+            train(interrupted, monkeypatch, capsys, **options)
+        before = json.loads((interrupted / "run" / "summary.json").read_text())
+    else:
+        status, before, _, _ = train(interrupted, monkeypatch, capsys, **options)
+        assert fired and status == 130 and before["phase"] == "interrupted"
+    assert before["local"]["decisions"] == (36 if fault in {"midpoint", "final"} else 9)
+    if fault == "final":
+        assert before["full"]["decisions"] == 32 and "final" not in before["checkpoint_candidates"]
+
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--resume"])
+    if fault == "save":
+        fixture = interrupted / "G1.json"
+        original = fixture.read_bytes()
+        fixture.write_bytes(original + b"\n")
+        assert main() == 2
+        assert "task configuration mismatch" in capsys.readouterr().out
+        fixture.write_bytes(original)
+    assert main() == 0
+    run = interrupted / "run"
+    summary = json.loads((run / "summary.json").read_text())
+    assert summary["phase"] == "completed"
+    assert summary["wall_seconds"] > before["wall_seconds"]
+    assert summary["wall_time_complete"] is (fault != "abrupt")
+    assert summary["local"] == reference["local"] and summary["full"] == reference["full"]
+    accounting = summary["training_decisions"]
+    assert accounting["committed"] == 78 and accounting["discarded"] > 0
+    assert accounting["physical"] == accounting["committed"] + accounting["discarded"]
+    discarded, = [attempt for attempt in summary["attempts"] if attempt["status"] == "discarded" and attempt["decisions"]]
+    retried, = [row for row in summary["episodes"] if row["attempt_id"] == discarded["attempt_id"].split(":")[0] + ":2"]
+    assert discarded["wall_seconds"] > 0 and Path(retried["trace"]).is_file()
+    from test_model import tiny_adapter
+    model = tiny_adapter()
+    model.load_heads(run / "final.safetensors")
+    resumed = parameter_hash(model)
+    model.load_heads(clean / "run" / "final.safetensors")
+    assert parameter_hash(model) == resumed
+    if fault in {"midpoint", "final"}:
+        label, count = ("full_mid", 21) if fault == "midpoint" else ("final", 42)
+        candidates = [entry for entry in summary["checkpoint_history"] if entry["label"] == label]
+        assert [(c["status"], c["decisions"]) for c in candidates] == [("discarded", count), ("committed", count)]
+        assert Path(candidates[0]["path"]).is_file()
+        assert summary["checkpoint_candidates"][label]["attempt_id"] == retried["attempt_id"]
+
+
+@pytest.mark.parametrize("truncate_trace", [False, True])
+def test_completed_backend_step_is_counted_when_its_reply_is_lost(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], truncate_trace: bool) -> None:
+    from mc_diamond import curriculum
+
+    run_one = getattr(curriculum, "run_one")
+
+    def run_and_maybe_truncate(*args: Any, **kwargs: Any) -> Any:
+        row = run_one(*args, **kwargs)
+        if truncate_trace and row["attempt_id"] == "local-G2-2:1":
+            trace = Path(row["trace"])
+            trace.write_bytes(trace.read_bytes()[:12])
+        return row
+
+    monkeypatch.setattr(curriculum, "run_one", run_and_maybe_truncate)
+    status, summary, _, _ = train(tmp_path, monkeypatch, capsys, {"G2": {"lose_reply_attempts": ["local-G2-2:1"]}},
+        local_decisions=36, first_block=9, block=9, g4_minimum=9, diagnostic_runs=1, full_decisions=30,
+        full_warmup_rollouts=1)
+    assert status == 0
+    lost, = [row for row in summary["attempts"] if row["status"] == "discarded"]
+    assert lost["attempt_id"] == "local-G2-2:1" and lost["decisions"] == 1 and lost["active_ticks"] == 20
+    assert lost["unreturned_selections"] == 1
+    assert summary["training_decisions"] == {"committed": 66, "discarded": 1, "physical": 67, "complete": not truncate_trace}
+
+
+def test_interrupted_model_loading_remains_in_resume_wall_time(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from mc_diamond.cli import main
+    from mc_diamond.nanojev import NanoJevAdapter
+
+    status, summary, _, _ = train(tmp_path, monkeypatch, capsys, local_decisions=36, first_block=9, block=9,
+        g4_minimum=9, diagnostic_runs=1, full_decisions=30, full_warmup_rollouts=1)
+    assert status == 0
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--resume"])
+
+    def interrupted_load(*_args: Any) -> Any:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(NanoJevAdapter, "load", classmethod(interrupted_load))
+        assert main() == 130
+    interrupted = json.loads((tmp_path / "run" / "session.json").read_text())
+    assert interrupted["wall_seconds"] > summary["wall_seconds"]
+    assert main() == 0
+    resumed = json.loads((tmp_path / "run" / "summary.json").read_text())
+    assert resumed["wall_seconds"] > interrupted["wall_seconds"]
 
 
 def test_public_train_runs_local_blocks_the_connection_diagnostic_and_full_warmup_on_the_mock_backend(

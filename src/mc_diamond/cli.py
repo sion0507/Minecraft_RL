@@ -45,6 +45,7 @@ def main() -> int:
                                             "diagnose-g4", "diagnose-initial"])
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("runs/wood-pilot"))
+    parser.add_argument("--resume", action="store_true", help="train: resume from the last saved episode boundary")
     parser.add_argument("--correction-reason")
     parser.add_argument("--correction-lr", type=float)
     parser.add_argument("--initial-evaluation-reference",type=Path)
@@ -65,6 +66,8 @@ def main() -> int:
         parser.error("Initial signal exceptions apply only to pilot-signal")
     if args.phase is not None and args.command != "diagnose-g4":
         parser.error("--phase applies only to diagnose-g4")
+    if args.resume and args.command != "train":
+        parser.error("--resume applies only to train")
     if args.command == "prepare-world" and args.start is None and args.g4 is None:
         parser.error("prepare-world requires --start X Y Z or --g4 X Y Z")
     try:
@@ -79,9 +82,9 @@ def main() -> int:
             return initial_diagnostics.diagnose_initial(args.config, args.output, set(args.groups.split(",")))
         if args.command == "train":
             if "--output" not in sys.argv:
-                raise ValueError("train requires --output: a new directory for traces, heads and summary.json")
+                raise ValueError("train requires --output: a new directory, or the same directory with --resume")
             from .curriculum import train
-            return train(args.config, args.output)
+            return train(args.config, args.output, resume=args.resume)
         with args.config.open(encoding="utf-8") as handle:
             config = EpisodeConfig.model_validate(yaml.safe_load(handle))
         if args.command == "pilot-wood":

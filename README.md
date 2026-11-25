@@ -219,6 +219,7 @@ PYTHONFAULTHANDLER=1 uv run --extra model mc-diamond pilot-wood --config configs
 
 ```bash
 uv run --extra model mc-diamond train --config <모의 커리큘럼.yaml> --output runs/<새 폴더>
+uv run --extra model mc-diamond train --config <같은 모의 커리큘럼.yaml> --output runs/<같은 폴더> --resume
 ```
 
 - **local:** G1–G4에 처음 1,000결정씩, 이후 1,000결정 블록마다 과제별 최근 학습 에피소드 20개의 실패율로 배정합니다. 표본이 없는 과제가 먼저이고 동률은 G1→G4입니다. G4 최소 6,000이 실패율보다 먼저 적용됩니다.
@@ -226,7 +227,8 @@ uv run --extra model mc-diamond train --config <모의 커리큘럼.yaml> --outp
 - **local 기준값:** 어드밴티지는 과제가 끝날 때까지의 수익에서 (목표, 보유량, 상황)별 수익 표를 뺀 값입니다(2026-11-15 사용자 결정, #56). 첫 rollout부터 actor를 학습합니다.
 - **연결 진단:** local이 끝나면 학습된 actor로 G1–G3 각 5회와 C4 1회를 실행합니다. 성공률이 낮아도 진행하고, actor 갱신이 없었거나 진단 실행이 오류로 끝나면 보류합니다(exit 1).
 - **full:** 첫 2 rollout(256결정)은 full critic만 학습하고 나머지 14,744결정에서 actor를 학습합니다.
-- 출력 폴더에 에피소드별 trace(`*.jsonl.gz`), `initial`/`local`/`final.safetensors`, `summary.json`(블록 배정과 규칙, 과제별 결정·성공·강제 결정 수, 진단 결과와 진행/보류 판단, 워밍업 확인)이 남습니다.
+- **복구 (#19):** `--resume`은 `recovery.pt`의 마지막 확정 경계에서 새 attempt ID로 과제를 reset합니다. 같은 모델·설정·fixture를 사용합니다. 모의 백엔드는 RPC 응답 전에 결정·틱 영수증을 `attempts/*.steps.jsonl`에 남깁니다. `summary.json`은 응답이 유실된 시도도 이 영수증으로 집계합니다. 중단이나 기록 손상으로 시간·실행 결과를 확인할 수 없으면 각각 `wall_time_complete`와 `training_decisions.complete`가 `false`입니다.
+- **성능 비교용 actor:** `summary.json`의 `checkpoint_candidates`가 local 종료, full 중간, full 종료의 확정 파일·SHA-256·attempt ID를 가리킵니다. 기본 결정 수는 15,000 / 7,500 / 15,000입니다. `checkpoint_history`에는 폐기된 후보도 남습니다. `initial`/`local`/`final.safetensors`도 출력합니다.
 
 ## 실제 Minecraft 실행
 
