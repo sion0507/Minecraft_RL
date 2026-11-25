@@ -18,7 +18,7 @@ from mc_diamond.initial_diagnostics import records
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs/initial_c4.yaml"
 REPLAN = {"consecutive_failures", "goal_time_limit", "macro_limit"}
-CONTEXT, CAP_USD, UNKNOWN_USD = "issue-17-deepseek", 0.50, 0.01  # DECISIONS #17 fourth step
+CONTEXT, CAP_USD = "issue-17-deepseek", 0.50  # DECISIONS #17 fourth step
 
 
 def recent(trace: Path, tick: int) -> list[dict[str, Any]]:
@@ -87,42 +87,36 @@ def dev(out: Path, fixed: Path, traces: list[Path]) -> None:
 def remote_ask(model: str, reasoning: bool, emit: Any) -> Any:
     """Same common messages/validation as the 7B; only the provider differs. Every request goes to the shared ledger."""
     import time
-    from datetime import datetime, timezone
 
     from mc_diamond import jev, planner
+    from mc_diamond.schema import JevConfig
 
     key = jev.api_key()
     assert key, "no OpenRouter key"
-    ledger = Path("~/.local/share/mc-diamond/jev_ledger.jsonl").expanduser()
-    post = jev.http(key, 180.0)
+    ledger = jev.Ledger(JevConfig())
+    post = jev.paid_http(key, 180.0, ledger)
     emit("planner_loaded", {"backend": "openrouter", "model": model, "reasoning": reasoning, "temperature": 0,
                             "max_tokens": 8192, "prompt_sha256": planner.PROMPT_HASH})
 
-    def spent() -> float:
-        rows = [json.loads(line) for line in ledger.read_text().splitlines() if line.strip()]
-        return sum(r["cost_usd"] if r.get("cost_usd") is not None else UNKNOWN_USD for r in rows if r.get("context") == CONTEXT)
-
     def ask(observation: Any, task: Any, feedback: str | None, recent: Any) -> str:
-        if spent() + UNKNOWN_USD > CAP_USD:
-            raise SystemExit(f"{CONTEXT} cap US${CAP_USD} reached")
         prompt = planner.messages(observation, task, feedback, recent)
+        request, maximum = planner.deepseek_request(model, prompt, 8192, reasoning)
+        reservation = ledger.reserve(CONTEXT, model, maximum, context_cap_usd=CAP_USD)
         started = time.monotonic()
-        status, body = post("https://openrouter.ai/api/v1/chat/completions", {
-            "model": model, "messages": prompt, "temperature": 0, "max_tokens": 8192,
-            "reasoning": {"enabled": reasoning}, "usage": {"include": True}})
-        usage = body.get("usage") or {}
+        status, body = post(planner.CHAT_ENDPOINT, request)
+        body = body if isinstance(body, dict) else {}
+        usage = body["usage"] if isinstance(body.get("usage"), dict) else {}
+        details = usage["completion_tokens_details"] if isinstance(usage.get("completion_tokens_details"), dict) else {}
+        row = ledger.reconcile(reservation, {"status": status, "model": body.get("model") or model,
+                   "provider": body.get("provider"), "id": body.get("id"), "input_tokens": usage.get("prompt_tokens"),
+                   "output_tokens": usage.get("completion_tokens"), "reasoning_tokens": details.get("reasoning_tokens"),
+                   "cost_usd": usage.get("cost"), "latency_seconds": round(time.monotonic() - started, 3)}, key=key)
         message = (body.get("choices") or [{}])[0].get("message") or {}
-        row = {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "context": CONTEXT, "status": status,
-               "model": body.get("model", model), "provider": body.get("provider"), "id": body.get("id"),
-               "input_tokens": usage.get("prompt_tokens"), "output_tokens": usage.get("completion_tokens"),
-               "reasoning_tokens": (usage.get("completion_tokens_details") or {}).get("reasoning_tokens"),
-               "cost_usd": usage.get("cost"), "latency_seconds": round(time.monotonic() - started, 3)}
-        with ledger.open("a") as handle:
-            handle.write(json.dumps(row) + "\n")
-        reply = message.get("content") or ""
+        reply = str(message.get("content") or "").replace(key, "[REDACTED]")
         emit("planner_call", {**row, "regeneration": feedback is not None, "reply": reply,
-                              "reasoning": message.get("reasoning"), "error": None if status == 200 else body.get("error")})
-        return str(reply)
+                              "reasoning": jev.scrub(message.get("reasoning"), key),
+                              "error": None if status == 200 else jev.scrub(body.get("error"), key)})
+        return reply
 
     return ask
 

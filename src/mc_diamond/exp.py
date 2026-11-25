@@ -7,6 +7,7 @@ Not the locked main training: public NanoJev heads, pilot rewards, results never
 import argparse
 import gzip
 import json
+import os
 import random
 import sys
 import time
@@ -40,22 +41,45 @@ class UniformSelector:
                       probabilities={c.candidate_id: share for c in saved.candidates})
 
 
-def write_json(path: Path, data: Any) -> None:
+def sync_directory(path: Path) -> None:
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def write_json(path: Path, data: Any, *, durable: bool = False) -> None:
     temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(data, ensure_ascii=False, allow_nan=False, indent=1) + "\n", encoding="utf-8")
+    with temporary.open("w", encoding="utf-8") as handle:
+        handle.write(json.dumps(data, ensure_ascii=False, allow_nan=False, indent=1) + "\n")
+        if durable:
+            handle.flush()
+            os.fsync(handle.fileno())
     temporary.replace(path)
+    if durable:
+        sync_directory(path.parent)
 
 
 def run_one(config: EpisodeConfig, path: Path, directory: Path, identity: str, number: int,
             select: Selector, learner: Any = None, planner: Ask | None = None, *, decision_limit: int | None = None,
             milestone: tuple[int, Callable[[], None]] | None = None,
-            after_reset: Callable[[], None] | None = None, reset_after_limit: bool = False) -> dict[str, Any]:
+            after_reset: Callable[[], None] | None = None, reset_after_limit: bool = False,
+            step_journal: Path | None = None) -> dict[str, Any]:
     attempt_id = f"{identity}:{number}"
     started = time.monotonic()
     trace = directory / f"{identity}-{number}.jsonl.gz"
     with gzip.open(trace, "xt", encoding="utf-8", compresslevel=1) as handle, redirect_stdout(handle):
         try:
-            with RpcSession(bridge_command(config, path), config.rpc_timeout_seconds) as session:
+            command = bridge_command(config, path)
+            if step_journal is not None:
+                if config.backend != "mock":
+                    raise ValueError("This backend cannot journal executed steps")
+                with step_journal.open("xb"):
+                    pass
+                sync_directory(step_journal.parent)
+                command += ["--step-journal", str(step_journal)]
+            with RpcSession(command, config.rpc_timeout_seconds) as session:
                 environment = session.policy()
                 summary = run_episode(config, environment, lambda: session.reset(identity, attempt_id), identity,
                                       attempt_id, macros=True, select=select, verification=session.verification_log,
@@ -76,6 +100,7 @@ def run_one(config: EpisodeConfig, path: Path, directory: Path, identity: str, n
             "reason": summary.reason, "error_code": summary.error.code if summary.error else None,
             "error": summary.error.message if summary.error else None,
             "active_ticks": summary.active_ticks, "decisions": summary.decisions, "selections": summary.selection_requests,
+            "unreturned_selections": max(0, summary.selection_requests - summary.decisions - summary.cancelled_selections),
             "reward_total": summary.reward_total, "actor_transitions": summary.actor_transitions, "acquired": summary.direct_acquired, "crafted": summary.direct_crafted,
             "subgoals": [{"goal": o.goal_id, "completed": o.completed, "end_tick": o.end_tick, "macros": o.macros}
                          for o in summary.goal_outcomes],

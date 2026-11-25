@@ -336,7 +336,7 @@ def diagnose_initial(path: Path, output: Path, groups: set[str]) -> int:
     ledger = jev.Ledger(settings_jev)
     spent_before = ledger.totals()
     key = jev.api_key() if "J" in groups else None
-    post = jev.http(key, settings_jev.timeout_seconds) if key else None
+    post = jev.paid_http(key, settings_jev.timeout_seconds, ledger) if key else None
     planner = load_planner(c4.planner, c4_path, emit)
     traces: list[Path] = []
     jev_ok = False

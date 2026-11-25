@@ -4,12 +4,12 @@ import hashlib
 import json
 import time
 from collections.abc import Callable, Sequence
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Literal
-from uuid import uuid4
 
 from .goals import Ask
-from .jev import Post
+from .jev import Post, maximum_cost
 from .knowledge import KNOWLEDGE_HASH, KNOWLEDGE_SOURCE, lookup
 from .model_input import INPUT_HASH, memory_counts, public_state, text
 from .rpc import EpisodeError
@@ -20,6 +20,21 @@ PROMPT = Path(__file__).with_name("planner_prompt.txt").read_text(encoding="utf-
 PROMPT_HASH = hashlib.sha256(PROMPT.encode()).hexdigest()
 Emit = Callable[[str, dict[str, Any]], None]
 CHAT_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+DEEPSEEK_MODEL = "deepseek/deepseek-v4.1-flash-1017"
+# OpenRouter enforces these rates on eligible routes. This snapshot has up to 1,048,576 input tokens.
+DEEPSEEK_MAX_PRICE = {"prompt": "0.30", "completion": "2.50", "request": "0"}
+
+
+def deepseek_request(model: str, prompt: list[dict[str, str]], max_tokens: int,
+                     reasoning: bool) -> tuple[dict[str, Any], Decimal]:
+    if model != DEEPSEEK_MODEL:
+        raise failure("invalid_request")
+    # OpenRouter documents that some providers enforce a minimum of 16 completion tokens.
+    maximum = maximum_cost(DEEPSEEK_MAX_PRICE, 1_048_576, max(max_tokens, 16))
+    return ({"model": model, "messages": prompt, "temperature": 0, "max_tokens": max_tokens,
+             "reasoning": {"enabled": reasoning}, "usage": {"include": True},
+             "provider": {"max_price": DEEPSEEK_MAX_PRICE, "require_parameters": True}},
+            maximum)
 
 
 def messages(observation: Observation, task: Goal, feedback: str | None,
@@ -127,9 +142,10 @@ class DeepSeekPlanner:
             raise failure("permission_denied")
         self.config, self.ledger, self.emit, self.key = config, jev.Ledger(jev_config), emit, key
         self.training_run_id = training_run_id
-        self.post = post or jev.http(key, config.timeout_seconds)
+        self.post = post or jev.paid_http(key, config.timeout_seconds, self.ledger)
         emit("planner_loaded", {"backend": "deepseek", "provider": "openrouter", "model": config.model,
-            "reasoning": config.reasoning, "temperature": 0, "max_tokens": config.max_new_tokens, "routing": "openrouter_default",
+            "reasoning": config.reasoning, "temperature": 0, "max_tokens": config.max_new_tokens,
+            "routing": "openrouter_price_ceiling", "max_price": DEEPSEEK_MAX_PRICE,
             "prompt_sha256": PROMPT_HASH, "input_rules_sha256": INPUT_HASH, "knowledge_sha256": KNOWLEDGE_HASH,
             "knowledge_source": KNOWLEDGE_SOURCE, "ledger": str(self.ledger.path)})
 
@@ -137,28 +153,19 @@ class DeepSeekPlanner:
                  recent: Sequence[GoalOutcome]) -> str:
         from . import jev
 
-        if self.training_run_id is None:
-            self.ledger.check()
         prompt = messages(observation, task, feedback, recent)
-        lineage = {}
-        if self.training_run_id is not None:
-            lineage = {"training_run_id": self.training_run_id, "attempt_id": observation.attempt_id,
-                       "training_request_id": uuid4().hex, "reserved_usd": self.ledger.config.max_call_usd}
-            # A lost response still occupies budget. The final ledger row supersedes this reservation by request ID.
-            self.ledger.record({**lineage, "time": jev.now(), "context": "f_planner", "model": self.config.model,
-                                "status": None, "cost_usd": None}, reserve=True)
+        request, maximum = deepseek_request(self.config.model, prompt, self.config.max_new_tokens, self.config.reasoning)
+        lineage = ({"training_run_id": self.training_run_id, "attempt_id": observation.attempt_id}
+                   if self.training_run_id is not None else {})
+        reservation = self.ledger.reserve("f_planner", self.config.model, maximum, lineage=lineage)
         started = time.monotonic()
-        status, body = self.post(CHAT_ENDPOINT, {"model": self.config.model, "messages": prompt, "temperature": 0,
-            "max_tokens": self.config.max_new_tokens, "reasoning": {"enabled": self.config.reasoning}, "usage": {"include": True}})
+        status, body = self.post(CHAT_ENDPOINT, request)
         body = body if isinstance(body, dict) else {}
         usage: dict[str, Any] = body["usage"] if isinstance(body.get("usage"), dict) else {}
-        cost = usage.get("cost")
-        row = {**lineage, "time": jev.now(), "context": "f_planner", "status": status, "model": body.get("model"),
+        row = self.ledger.reconcile(reservation, {"status": status, "model": body.get("model") or self.config.model,
                "provider": body.get("provider"), "id": body.get("id"), "input_tokens": usage.get("prompt_tokens"),
-               "output_tokens": usage.get("completion_tokens"),
-               "cost_usd": cost if isinstance(cost, (int, float)) and cost >= 0 else None,
-               "latency_seconds": round(time.monotonic() - started, 3)}
-        self.ledger.record(jev.scrub(row, self.key))
+               "output_tokens": usage.get("completion_tokens"), "cost_usd": usage.get("cost"),
+               "latency_seconds": round(time.monotonic() - started, 3)}, key=self.key)
         report: dict[str, Any] = {"backend": "deepseek", **row, "prompt_sha256": PROMPT_HASH,
                                   "regeneration": feedback is not None, **sent(prompt), "error": None}
         try:

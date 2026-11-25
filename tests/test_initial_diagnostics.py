@@ -99,6 +99,7 @@ def test_initial_diagnostic_runs_short_c4_for_a_and_j_and_gives_both_the_same_sa
     before, api = parameter_hash(model), Api()
     monkeypatch.setattr(jev, "api_key", lambda: "test-key")
     monkeypatch.setattr(jev, "http", lambda key, timeout: api)
+    monkeypatch.setattr(jev, "shared_ledger_path", lambda: tmp_path / "ledger.jsonl")
     output = tmp_path / "initial"
     assert run(monkeypatch, "diagnose-initial", "--groups", "A,J", "--config", str(initial_config(tmp_path)),
                "--output", str(output)) == 0
@@ -135,6 +136,7 @@ def test_unavailable_jev_still_runs_a_and_records_what_stays_unverified(
     tiny_model(monkeypatch)
     monkeypatch.setattr(jev, "api_key", lambda: "test-key")
     monkeypatch.setattr(jev, "http", lambda key, timeout: Api(403))
+    monkeypatch.setattr(jev, "shared_ledger_path", lambda: tmp_path / "ledger.jsonl")
     output = tmp_path / "initial"
     assert run(monkeypatch, "diagnose-initial", "--groups", "A,J", "--config", str(initial_config(tmp_path)),
                "--output", str(output)) == 1

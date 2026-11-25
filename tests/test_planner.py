@@ -1,6 +1,7 @@
 """T09: public planner smoke and the shared provider boundary; games/providers are explicit fixtures."""
 
 import json
+import runpy
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,7 @@ def test_deepseek_uses_common_prompt_regenerates_once_and_ledgers_every_request_
         return post
 
     monkeypatch.setattr("mc_diamond.jev.http", http)
+    monkeypatch.setattr("mc_diamond.jev.shared_ledger_path", lambda: tmp_path / "ledger.jsonl")
     monkeypatch.setenv("JEV_API_KEY", "test-secret-never-log")
     config = yaml.safe_load(Path("configs/model_smoke.yaml").read_text())
     config.pop("model")
@@ -81,16 +83,20 @@ def test_deepseek_uses_common_prompt_regenerates_once_and_ledgers_every_request_
     assert summary["planner_model"] == "deepseek/deepseek-v4.1-flash-1017"
     assert summary["progress_by_source"]["regenerated"]["acquired:oak_log"] == 1
     assert len(requests) == 2 and requests[0]["messages"][0] == requests[1]["messages"][0]
-    assert all(r["reasoning"] == {"enabled": False} and r["temperature"] == 0 and "provider" not in r for r in requests)
+    assert all(r["reasoning"] == {"enabled": False} and r["temperature"] == 0 and r["max_tokens"] == 256 for r in requests)
+    assert all(r["provider"] == {"max_price": {"prompt": "0.30", "completion": "2.50", "request": "0"},
+                                "require_parameters": True} for r in requests)
     initial = json.loads(requests[0]["messages"][1]["content"])
     retry = json.loads(requests[1]["messages"][1]["content"])
     assert initial["feedback"] is None and "invalid_json" in retry["feedback"]
     assert "candidates" not in initial and "seed" not in initial and "knowledge" in initial
     rows = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
-    assert [(r["context"], r["provider"], r["cost_usd"]) for r in rows] == [("f_planner", "Mock", 0.0005)] * 2
+    assert [(r["context"], r["provider"], r["cost_usd"]) for r in rows[1::2]] == [("f_planner", "Mock", 0.0005)] * 2
+    assert [r["reserved_usd"] for r in rows[::2]] == [.3152128, .3152128]
+    assert [r["request_id"] for r in rows[::2]] == [r["request_id"] for r in rows[1::2]]
 
 
-@pytest.mark.parametrize("condition", ["missing_key", "budget", "access", "request_error", "bad_schema", "bad_model", "secret_reply"])
+@pytest.mark.parametrize("condition", ["missing_key", "budget", "near_cap", "access", "request_error", "bad_schema", "bad_model", "secret_reply"])
 def test_deepseek_failures_are_ledgered_and_do_not_become_goal_recovery(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, condition: str,
 ) -> None:
@@ -101,8 +107,9 @@ def test_deepseek_failures_are_ledgered_and_do_not_become_goal_recovery(
 
     settings = DeepSeekPlannerConfig(backend="deepseek")
     ledger = tmp_path / "ledger.jsonl"
-    if condition == "budget":
-        ledger.write_text(json.dumps({"context": "earlier", "cost_usd": 10.0}) + "\n")
+    earlier_costs = {"budget": 10.0, "near_cap": 9.9985}
+    if condition in earlier_costs:
+        ledger.write_text(json.dumps({"context": "earlier", "cost_usd": earlier_costs[condition]}) + "\n")
     monkeypatch.setenv("JEV_API_KEY", "secret-sentinel")
     if condition == "missing_key":
         monkeypatch.delenv("JEV_API_KEY")
@@ -119,7 +126,8 @@ def test_deepseek_failures_are_ledgered_and_do_not_become_goal_recovery(
         if condition == "bad_schema":
             return 200, []
         return 200, {"model": "wrong" if condition == "bad_model" else settings.model,
-                     "choices": [{"message": {"content": "secret-sentinel"}}], "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+                     "choices": [{"message": {"content": "secret-sentinel"}}],
+                     "usage": {"cost": .0024} if condition == "near_cap" else {"prompt_tokens": 1, "completion_tokens": 1}}
 
     observation = Observation.model_validate(json.loads(Path("fixtures/model_episode.json").read_text())["initial"])
     task = Goal(goal_id="wood", kind="collect", target="oak_log", quantity=1)
@@ -138,15 +146,44 @@ def test_deepseek_failures_are_ledgered_and_do_not_become_goal_recovery(
         with pytest.raises(EpisodeError) as error:
             plan.decide(observation, "episode_start", [])
         assert "secret-sentinel" not in str(error.value)
-        expected = {"budget": "budget_exceeded", "access": "planner_unavailable"}.get(condition, "planner_error")
+        expected = {"budget": "budget_exceeded", "near_cap": "budget_exceeded", "access": "planner_unavailable"}.get(
+            condition, "planner_error")
         assert error.value.error.code == expected
         assert plan.counts["rule_recoveries"] == 0 and plan.counts["planner_regeneration_requests"] == 0
     assert "secret-sentinel" not in json.dumps(reports) + ledger.read_text()
     rows = [json.loads(line) for line in ledger.read_text().splitlines()]
-    if condition == "budget":
+    if condition in earlier_costs:
         assert not attempts and len(rows) == 1
     else:
-        assert len(attempts) == 1 and len(rows) == 1 and rows[0]["context"] == "f_planner" and rows[0]["cost_usd"] is None
+        reservation, receipt = rows
+        assert len(attempts) == 1 and reservation["request_id"] == receipt["request_id"]
+        assert receipt["context"] == "f_planner" and receipt["cost_usd"] is None
+
+
+@pytest.mark.parametrize("earlier", [{"cost_usd": 9.7}, {"cost_usd": .17, "context": "issue-17-deepseek"}])
+def test_deepseek_replay_reserves_against_both_caps(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                   earlier: dict[str, Any]) -> None:
+    from mc_diamond import jev
+    from mc_diamond.rpc import EpisodeError
+    from mc_diamond.schema import Goal, JevConfig, Observation
+
+    ledger = tmp_path / ".local/share/mc-diamond/jev_ledger.jsonl"
+    ledger.parent.mkdir(parents=True)
+    original = json.dumps(earlier) + "\n"
+    ledger.write_text(original)
+    ledger_type = jev.Ledger
+    monkeypatch.setattr(jev, "Ledger", lambda config: ledger_type(JevConfig(ledger=str(ledger))))
+    monkeypatch.setattr(jev, "shared_ledger_path", lambda: ledger)
+    monkeypatch.setenv("JEV_API_KEY", "test-only-key")
+    model = "deepseek/deepseek-v4.1-flash-1017"
+    monkeypatch.setattr("mc_diamond.jev.http", lambda *_: lambda *_: (200, {"model": model, "usage": {"cost": .0024}}))
+
+    ask = runpy.run_path("tools/replay_planner_states.py")["remote_ask"](model, True, lambda *_: None)
+    observation = Observation.model_validate(json.loads(Path("fixtures/model_episode.json").read_text())["initial"])
+    goal = Goal(goal_id="wood", kind="collect", target="oak_log", quantity=1)
+    with pytest.raises(EpisodeError) as error:
+        ask(observation, goal, None, [])
+    assert error.value.error.code == "budget_exceeded" and ledger.read_text() == original
 
 
 @pytest.mark.parametrize("reply", ['{"kind":"collect","target":{}}', '{"kind":[],"target":"oak_log"}',

@@ -61,6 +61,7 @@ def test_request_omits_masked_keys_and_maps_the_choice_to_the_saved_id(tmp_path:
     chosen = select(*inputs(), ())
     body = api.bodies[0]
     assert body["model"] == "typesafe/jev-1.13" and isinstance(body["state"], str)
+    assert body["provider"] == {"only": ["typesafe"], "max_price": {"prompt": "0.042", "completion": "0", "request": "0"}}
     assert list(body["questions"]["action"]["criteria"]) == ["a0", "a2"]  # a1 is masked; keys keep the saved index
     assert body["questions"]["action"]["instructions"] == INSTRUCTIONS  # the common text NanoJev gets; no J-only hints
     assert chosen.candidate_id == "saved-2" and chosen.selector_mode == "native_choice" and not chosen.actor_eligible
@@ -108,6 +109,60 @@ def test_cap_stops_before_sending_and_counts_the_planned_reserve(tmp_path: Path)
     assert failure.value.error.code == "budget_exceeded" and api.bodies == []
 
 
+def test_planner_sees_an_in_flight_jev_reservation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mc_diamond.planner import DeepSeekPlanner
+    from mc_diamond.schema import DeepSeekPlannerConfig
+
+    monkeypatch.setenv("JEV_API_KEY", KEY)
+    settings = JevConfig(ledger=str(tmp_path / "ledger.jsonl"), cap_usd=.4)
+    ledger = Ledger(settings)
+    ledger.record({"cost_usd": .075})
+    observation, goal, candidates = inputs()
+    planner_settings = DeepSeekPlannerConfig(backend="deepseek")
+
+    def planner_post(url: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        return 200, {"model": planner_settings.model, "choices": [{"message": {"content": "goal"}}], "usage": {"cost": .001}}
+
+    ask = DeepSeekPlanner(planner_settings, settings, lambda *_: None, planner_post, training_run_id="run")
+
+    def jev_post(url: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        with pytest.raises(EpisodeError) as error:
+            ask(observation, goal, None, [])
+        assert error.value.error.code == "budget_exceeded"
+        return answer("a0", cost=.001)
+
+    select = JevSelector(settings, jev_post, ledger)
+    assert select(observation, goal, candidates, ()).candidate_id == "saved-0"
+    assert ledger.totals()["requests"] == 2
+    assert ledger.totals()["charged_usd"] == .076
+
+
+def test_interrupted_jev_dispatch_keeps_its_reservation(tmp_path: Path) -> None:
+    settings = JevConfig(ledger=str(tmp_path / "ledger.jsonl"))
+
+    def interrupted(url: str, body: dict[str, Any] | None) -> tuple[int, dict[str, Any]]:
+        raise KeyboardInterrupt
+
+    select = JevSelector(settings, interrupted, Ledger(settings))
+    with pytest.raises(KeyboardInterrupt):
+        select(*inputs(), ())
+    totals = Ledger(settings).totals()
+    assert totals["requests"] == totals["unconfirmed_requests"] == 1
+    assert totals["charged_usd"] >= .011
+
+
+def test_over_ceiling_receipt_is_recorded_and_stops_later_paid_dispatch(tmp_path: Path) -> None:
+    api = FakeApi(answer("a0", cost=.02))
+    select, ledger, _ = selector(tmp_path, api)
+    with pytest.raises(EpisodeError) as error:
+        select(*inputs(), ())
+    assert error.value.error.code == "budget_exceeded"
+    assert ledger.totals()["confirmed_usd"] == .02
+    with pytest.raises(EpisodeError) as error:
+        select(*inputs(), ())
+    assert error.value.error.code == "budget_exceeded" and len(api.bodies) == 1
+
+
 def test_sampling_uses_only_a_complete_distribution(tmp_path: Path) -> None:
     api = FakeApi(answer("a0", {"a0": 0.0, "a2": 1.0}))
     select, _, _ = selector(tmp_path, api, mode="sampling")
@@ -148,6 +203,20 @@ def test_smoke_jev_runs_the_public_flow_with_a_mock_api(tmp_path: Path, capsys: 
     rows = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     summary = next(r["data"] for r in rows if r["type"] == "jev_summary")
     assert summary["status"] == "unavailable" and "Q3_J_vs_F" in summary["unverified"]
+
+
+def test_smoke_jev_rejects_a_separate_live_ledger_before_transport(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from mc_diamond import jev
+
+    episode, path = config(tmp_path)
+    monkeypatch.setattr(jev, "api_key", lambda: "local-test-key")
+
+    def no_transport(*_args: Any) -> Any:
+        pytest.fail("Invalid ledger reached the live transport")
+
+    monkeypatch.setattr(jev, "http", no_transport)
+    with pytest.raises(ValueError, match="shared Jev ledger"):
+        smoke_jev(episode, path)
 
 
 def test_smoke_jev_cli_without_a_key_stops_before_any_request(tmp_path: Path) -> None:

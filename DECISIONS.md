@@ -1,5 +1,11 @@
 # 확정한 결정
 
+## 2026-11-25 — #19 리뷰 수정
+
+- 성능 후보를 저장하는 결정에서 전이 유효성을 확인한다. 비종료 운영 절단은 다음 상태로 bootstrap하고 과제 자체가 정상 종료되면 terminal로 저장한다. 불안정 경계에서 나온 미확정 후보는 선택 대상에서 제외한다.
+- 모의 백엔드가 완료한 결정·틱을 RPC 응답 전에 시도별 영수증으로 동기화한다. 영수증으로 응답 유실을 복구하고 기록 자체가 잘리면 불완전으로 표시한다. 세션은 재개 모델을 로딩하기 전에 시작한다. 강제 종료로 마지막 기록 이후 시간을 알 수 없으면 경과 시간 하한을 남긴다. 실제 학습용 브리지 연결은 #20/#21에서 검증한다.
+- Jev, DeepSeek와 #17 재생 도구가 공용 원장에서 상한 검사와 예약을 한 잠금으로 처리한다. 단일 요청 예약은 허용된 공급자 가격과 토큰 한도로 산정하고, 영수증이 없으면 예약액을 유지한다. DeepSeek 공급자는 가격 및 요청 파라미터 지원 조건을 충족하는 라우팅 대상으로 둔다. 예약을 넘는 청구가 보고되면 실제 금액을 남기고 이후 요청을 차단한다. [OpenRouter 라우팅 문서](https://openrouter.ai/docs/guides/routing/provider-selection#max-price) · [Jev 모델 제공처](https://openrouter.ai/api/v1/models/typesafe/jev-1.13/endpoints) · [DeepSeek 모델 제공처](https://openrouter.ai/api/v1/models/deepseek/deepseek-v4.1-flash-1017/endpoints)
+
 ## 2026-11-24 — #19 에피소드 경계 복구와 성능 actor 저장
 
 - 학습 경계는 최초 및 후속 reset/observe 일치 확인 직후에 저장한다. 마지막 완료·보류 상태도 경계로 저장한다. 학습 헤드·optimizer·모델 모드·RNG·커리큘럼과 진단 위치·미업데이트 전이를 `recovery.pt` 한 파일에 기록하고 파일과 디렉터리를 동기화한다. 재개는 동일한 과제의 reset부터 새 attempt ID로 진행한다.

@@ -373,6 +373,10 @@ def run_episode(config: EpisodeConfig, environment: PolicyEnvironment,
             stalled = stalled + 1 if step.actual_ticks <= 1 and not step.cancelled and unchanged == [
                 observation.position, observation.map_version, observation.inventory, observation.tool_durability] else 0
             observation = step.observation
+            if (learning is not None and not invalid
+                    and (decisions == decision_limit or (milestone is not None and decisions == milestone[0]))
+                    and not reward_record["transition_valid"]):
+                raise EpisodeError(ErrorInfo(code="invalid_step", message="Training checkpoint requires a valid transition"))
             if terminated or truncated or invalid:
                 break
             if macros and done and learning is None:

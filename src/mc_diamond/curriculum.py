@@ -26,6 +26,7 @@ from .selectors import Selector
 from .exp import run_one, write_json
 from .rpc import EpisodeError
 from .schema import Contract, Count, EpisodeConfig, JevConfig, ModelConfig, Positive, PPOConfig
+from .training_recovery import finish_session, start_session
 
 if TYPE_CHECKING:
     from .learning import EpisodeLearner
@@ -130,7 +131,16 @@ def train(path: Path, output: Path, *, resume: bool = False) -> int:
             output.mkdir(parents=True, exist_ok=False)
         with (output / ".training.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return run_training(path, output, config, files, episodes, resume)
+            started = time.monotonic()
+            prior_seconds, wall_time_complete = start_session(output)
+            try:
+                return run_training(path, output, config, files, episodes, resume, started, prior_seconds, wall_time_complete)
+            except (Exception, KeyboardInterrupt) as failure:
+                finish_session(output, prior_seconds + time.monotonic() - started, wall_time_complete)
+                if isinstance(failure, KeyboardInterrupt):
+                    emit("training_summary", {"phase": "interrupted", "error": "Interrupted during training startup"})
+                    return 130
+                raise
     except (ImportError, OSError, ValueError, RuntimeError, KeyError, EOFError, pickle.UnpicklingError, yaml.YAMLError) as failure:
         message = "Install mc-diamond[model] for train" if isinstance(failure, ImportError) else str(failure)
         emit("training_summary", {"phase": "refused", "error": message})
@@ -138,15 +148,15 @@ def train(path: Path, output: Path, *, resume: bool = False) -> int:
 
 
 def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict[str, Path],
-                 episodes: dict[str, EpisodeConfig], resume: bool) -> int:
+                 episodes: dict[str, EpisodeConfig], resume: bool, started: float, prior_seconds: float,
+                 wall_time_complete: bool) -> int:
     import torch
 
     from .learning import EpisodeLearner
     from .nanojev import NanoJevAdapter, NanoJevSelector, parameter_hash
     from .planner import load_planner
-    from .training_recovery import NO_API, api_costs, attempt_record, load_boundary, read_record, restore, save_boundary, start_session
+    from .training_recovery import NO_API, api_costs, attempt_record, load_boundary, read_record, restore, save_boundary
 
-    started = time.monotonic()
     torch.manual_seed(config.model.seed)
     model = NanoJevAdapter.load((path.parent / config.model.checkpoint).resolve())
     backbone = parameter_hash(model.backbone)
@@ -163,7 +173,6 @@ def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict
         model.save_heads(output / "initial.safetensors")
     attempts = output / "attempts"
     attempts.mkdir(exist_ok=True)
-    prior_seconds, wall_time_complete = start_session(output)
     warmup = config.full_warmup_rollouts * config.ppo.rollout
     midpoint = config.full_decisions // 2
     candidate_counts = {"local": config.local_decisions, "full_mid": midpoint, "final": config.full_decisions}
@@ -216,9 +225,11 @@ def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict
             number += 1
         stem = f"{identity}-{number}"
         record = attempts / f"{stem}.json"
+        step_journal = attempts / f"{stem}.steps.jsonl"
         attempt: dict[str, Any] = {"phase": phase, "task": name, "attempt_id": f"{identity}:{number}",
-                                   "trace": str(output / f"{stem}.jsonl.gz"), "started_at": time.time(), **extra}
-        write_json(record, attempt)
+                                   "trace": str(output / f"{stem}.jsonl.gz"), "step_journal": str(step_journal),
+                                   "started_at": time.time(), **extra}
+        write_json(record, attempt, durable=True)
         attempt_started = time.monotonic()
         candidate = None
 
@@ -239,14 +250,15 @@ def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict
             row = run_one(episodes[name], files[name], output, identity, number, select,
                           learner if limit is not None else None, planner if name == "C4" else None,
                           decision_limit=limit, after_reset=verified_reset, reset_after_limit=phase == "full",
-                          milestone=(midpoint_in_episode, at_midpoint) if midpoint_in_episode is not None else None)
+                          milestone=(midpoint_in_episode, at_midpoint) if midpoint_in_episode is not None else None,
+                          step_journal=step_journal)
             attempt.update(row)
         except KeyboardInterrupt:
             attempt.update(reason="interrupted")
             raise
         finally:
             attempt["wall_seconds"] = time.monotonic() - attempt_started
-            write_json(record, attempt)
+            write_json(record, attempt, durable=True)
         emit("training_episode", {key: attempt[key] for key in ("phase", "task", "attempt_id", "selections", "success", "reason")})
         return {"phase": phase, "task": name, "reset_verified": attempt.get("reset_verified", False), **extra, **row}, candidate
 
@@ -425,16 +437,18 @@ def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict
         publish_candidate(label)
     training = [row for row in records if row["phase"] != "diagnostic"]
     committed = sum(row["decisions"] for row in summary["episodes"] if row["phase"] != "diagnostic")
-    physical = sum(row["decisions"] for row in training)
     discarded = [row for row in records if row["status"] == "discarded"]
+    discarded_decisions = sum(row["decisions"] for row in discarded if row["phase"] != "diagnostic")
+    audited = {row["attempt_id"] for row in records}
     summary.update(attempts=records, checkpoint_history=history,
-                   training_decisions={"committed": committed, "discarded": physical - committed, "physical": physical,
-                                       "complete": not any(row["unreturned_selections"] for row in training)},
+                   training_decisions={"committed": committed, "discarded": discarded_decisions,
+                                       "physical": committed + discarded_decisions,
+                                       "complete": accepted <= audited and all(row["execution_complete"] for row in training)},
                    discarded_attempts={key: sum(row[key] for row in discarded) for key in
                        ("actor_transitions", "active_ticks", "wall_seconds", *NO_API,
                         "unreturned_selections")},
                    wall_seconds=prior_seconds + time.monotonic() - started, wall_time_complete=wall_time_complete)
-    write_json(output / "session.json", {"wall_seconds": summary["wall_seconds"], "wall_time_complete": wall_time_complete})
-    write_json(output / "summary.json", summary)
+    finish_session(output, summary["wall_seconds"], wall_time_complete)
+    write_json(output / "summary.json", summary, durable=True)
     emit("training_summary", {"phase": summary["phase"], "error": failure_message, "summary": str(output / "summary.json")})
     return status

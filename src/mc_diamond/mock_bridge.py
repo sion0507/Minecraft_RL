@@ -18,6 +18,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--fixture", required=True)
     parser.add_argument("--admin-fd", type=int, required=True)
+    parser.add_argument("--step-journal")
     args = parser.parse_args()
     try:
         with open(args.fixture, encoding="utf-8") as handle:
@@ -92,8 +93,17 @@ def main() -> None:
                         step = steps[index].model_copy(update={"observation": steps[index].observation.model_copy(update={
                             "episode_id": observation.episode_id, "attempt_id": observation.attempt_id,
                         })})
+                        if args.step_journal is not None:
+                            # The receipt commits this scripted step before its reply can be lost.
+                            with open(args.step_journal, "a", encoding="utf-8") as journal:
+                                journal.write(json.dumps({"request_id": request_id, "attempt_id": observation.attempt_id,
+                                                          "actual_ticks": step.actual_ticks, "cancelled": step.cancelled}) + "\n")
+                                journal.flush()
+                                os.fsync(journal.fileno())
                         observation = step.observation
                         index += 1
+                        if args.step_journal is not None and observation.attempt_id in fixture.get("lose_reply_attempts", []):
+                            os._exit(99)
                         response = RpcResponse(request_id=request_id, result=step.model_dump(mode="json"))
                 except (ValidationError, ValueError, TypeError):
                     response = RpcResponse(request_id=request_id, error=ErrorInfo(

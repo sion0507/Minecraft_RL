@@ -13,10 +13,11 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 from uuid import uuid4
 
 from .episode import emit, run_episode
@@ -31,6 +32,9 @@ KEY_FILE = Path("~/.config/mc-diamond/jev.env").expanduser()
 TRANSIENT = {0, 408, 429, 500, 502, 503, 524, 529}  # 0 = no HTTP answer (network error or timeout)
 ACCESS = {401, 402, 403, 404}  # account, credit, permission or model availability: an external cause to record
 SUM_TOLERANCE = 1e-3  # published probabilities are rounded decimals
+JEV_MODEL = "typesafe/jev-1.13"
+# OpenRouter's Jev 1.13 endpoints list 262,144 input tokens at $0.042/M and free output.
+JEV_MAX_PRICE = {"prompt": "0.042", "completion": "0", "request": "0"}
 
 Post = Callable[[str, dict[str, Any] | None], tuple[int, dict[str, Any]]]  # (url, body or None for GET) -> status, JSON
 
@@ -63,6 +67,10 @@ def http(key: str, timeout: float) -> Post:
     return post
 
 
+def shared_ledger_path() -> Path:
+    return Path(JevConfig().ledger).expanduser().resolve()
+
+
 def scrub(value: Any, key: str | None) -> Any:
     """Original error text for the log, never the key."""
     text = json.dumps(value, ensure_ascii=False)
@@ -73,50 +81,119 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def maximum_cost(prices: dict[str, str], input_tokens: int, output_tokens: int) -> Decimal:
+    input_price = Decimal(prices["prompt"]) * input_tokens
+    output_price = Decimal(prices["completion"]) * output_tokens
+    return (input_price + output_price) / 1_000_000 + Decimal(prices["request"])
+
+
+def confirmed_cost(value: Any) -> int | float | None:
+    if type(value) is int or (type(value) is float and math.isfinite(value)):
+        return value if value >= 0 else None
+    return None
+
+
+def budget_error(message: str) -> EpisodeError:
+    return EpisodeError(ErrorInfo(code="budget_exceeded", message=message))
+
+
 class Ledger:
-    """Append-only JSONL of every Jev request. Confirmed = the provider's usage.cost; any request without it is charged
-    `max_call_usd` toward the cap, so unknown costs never let spending pass the cap."""
+    """Shared append-only OpenRouter ledger. Count a request's durable reservation until its receipt is confirmed."""
 
     def __init__(self, config: JevConfig) -> None:
         self.path = Path(config.ledger).expanduser()
         self.config = config
 
     def entries(self) -> list[dict[str, Any]]:
-        if not self.path.exists():
+        try:
+            with self.path.open(encoding="utf-8") as handle:
+                fcntl.flock(handle, fcntl.LOCK_SH)
+                return self._entries(handle)
+        except FileNotFoundError:
             return []
+
+    @staticmethod
+    def _entries(lines: Iterable[str]) -> list[dict[str, Any]]:
         requests: dict[int | str, dict[str, Any]] = {}
-        for index, line in enumerate(self.path.read_text(encoding="utf-8").splitlines()):
+        for index, line in enumerate(lines):
             if line.strip():
                 row = json.loads(line)
-                requests[row.get("training_request_id", index)] = row
+                requests[row.get("request_id", row.get("training_request_id", index))] = row
         return list(requests.values())
+
+    def _charge(self, row: dict[str, Any]) -> Decimal:
+        cost = confirmed_cost(row.get("cost_usd"))
+        if cost is None:
+            # Older diagnostic rows used a different fallback and had no per-request reservation field.
+            historical = .01 if row.get("context") == "issue-17-deepseek" else self.config.max_call_usd
+            cost = row.get("reserved_usd", historical)
+        return Decimal(str(cost))
 
     def totals(self) -> dict[str, Any]:
         rows = self.entries()
-        confirmed = [r["cost_usd"] for r in rows if r.get("cost_usd") is not None]
-        unconfirmed = len(rows) - len(confirmed)
-        return {"requests": len(rows), "confirmed_usd": sum(confirmed), "unconfirmed_requests": unconfirmed,
-                "charged_usd": sum(confirmed) + sum(r.get("reserved_usd", self.config.max_call_usd)
-                                                    for r in rows if r.get("cost_usd") is None),
-                "cap_usd": self.config.cap_usd, "reserve_usd": self.config.reserve_usd}
+        confirmed = [Decimal(str(cost)) for row in rows if (cost := confirmed_cost(row.get("cost_usd"))) is not None]
+        return {"requests": len(rows), "confirmed_usd": float(sum(confirmed)),
+                "unconfirmed_requests": len(rows) - len(confirmed),
+                "charged_usd": float(sum(self._charge(row) for row in rows)),
+                "cap_usd": min(self.config.cap_usd, 10.0), "reserve_usd": self.config.reserve_usd}
 
-    def check(self) -> None:
-        totals = self.totals()
-        if totals["charged_usd"] + self.config.max_call_usd > self.config.cap_usd - self.config.reserve_usd:
-            raise EpisodeError(ErrorInfo(code="budget_exceeded", message=(
-                f"Jev ledger {totals['charged_usd']:.6f} + next {self.config.max_call_usd} exceeds cap "
-                f"{self.config.cap_usd} - reserve {self.config.reserve_usd}")))
+    def _append(self, handle: TextIO, row: dict[str, Any]) -> None:
+        new_file = handle.tell() == 0
+        handle.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
+        handle.flush()
+        os.fsync(handle.fileno())
+        if new_file:  # Persist the directory entry for the first reservation too.
+            directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
 
-    def record(self, row: dict[str, Any], *, reserve: bool = False) -> None:
+    def record(self, row: dict[str, Any]) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as handle:
             fcntl.flock(handle, fcntl.LOCK_EX)
-            if reserve:
-                self.check()
-            handle.write(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n")
-            if "training_request_id" in row:
-                handle.flush()
-                os.fsync(handle.fileno())
+            self._append(handle, row)
+
+    def reserve(self, context: str, model: str, maximum: Decimal, *, context_cap_usd: float | None = None,
+                lineage: dict[str, str] | None = None) -> dict[str, Any]:
+        ceiling = max(maximum, Decimal(str(self.config.max_call_usd)))
+        cap = Decimal(str(min(self.config.cap_usd, 10.0)))
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a+", encoding="utf-8") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            handle.seek(0)
+            rows = self._entries(handle)
+            if any(row.get("ceiling_exceeded") for row in rows):
+                raise budget_error("A prior OpenRouter receipt exceeded its reserved ceiling")
+            charged = sum(self._charge(row) for row in rows)
+            if charged + ceiling > cap - Decimal(str(self.config.reserve_usd)):
+                raise budget_error(f"OpenRouter ledger ${charged} + next ${ceiling} exceeds available cap")
+            if context_cap_usd is not None:
+                context_charged = sum(self._charge(row) for row in rows if row.get("context") == context)
+                if context_charged + ceiling > Decimal(str(context_cap_usd)):
+                    raise budget_error(f"{context} ledger ${context_charged} + next ${ceiling} exceeds cap ${context_cap_usd}")
+            row = {**(lineage or {}), "request_id": uuid4().hex, "context": context, "model": model, "time": now(),
+                   "status": None, "cost_usd": None, "reserved_usd": float(ceiling)}
+            self._append(handle, row)
+        return row
+
+    def reconcile(self, reservation: dict[str, Any], receipt: dict[str, Any], *, key: str | None = None) -> dict[str, Any]:
+        cost = confirmed_cost(receipt.get("cost_usd"))
+        exceeded = cost is not None and Decimal(str(cost)) > Decimal(str(reservation["reserved_usd"]))
+        row = {**reservation, **scrub({**receipt, "cost_usd": cost}, key), "time": now()}
+        if exceeded:
+            row["ceiling_exceeded"] = True
+        self.record(row)
+        if exceeded:
+            raise budget_error(f"OpenRouter reported ${cost} above the reserved ${reservation['reserved_usd']}")
+        return row
+
+
+def paid_http(key: str, timeout: float, ledger: Ledger) -> Post:
+    if ledger.path.resolve() != shared_ledger_path():
+        raise ValueError("Paid OpenRouter requests must use the shared Jev ledger")
+    return http(key, timeout)
 
 
 def request_body(model: str, state: str, criteria: dict[str, str]) -> dict[str, Any]:
@@ -148,18 +225,22 @@ class JevSelector:
         self.fallbacks = 0
 
     def call(self, body: dict[str, Any]) -> tuple[dict[str, Any], int]:
+        if body["model"] != JEV_MODEL:
+            raise EpisodeError(ErrorInfo(code="invalid_request", message="Jev model lacks a verified pricing ceiling"))
+        body = {**body, "provider": {"only": ["typesafe"], "max_price": JEV_MAX_PRICE}}
+        maximum = maximum_cost(JEV_MAX_PRICE, 262_144, 0)
         for attempt in range(self.config.network_attempts):
-            self.ledger.check()
+            reservation = self.ledger.reserve(self.context, JEV_MODEL, maximum)
             started = time.monotonic()
             status, data = self.post(ENDPOINT, body)
+            data = data if isinstance(data, dict) else {}
             usage: dict[str, Any] = data["usage"] if isinstance(data.get("usage"), dict) else {}
-            cost = usage.get("cost")
-            self.ledger.record({"time": now(), "context": self.context, "status": status, "model": data.get("model"),
+            self.ledger.reconcile(reservation, {"status": status, "model": data.get("model") or JEV_MODEL,
                                 "provider": data.get("provider"), "id": data.get("id"),
                                 "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens"),
-                                "cost_usd": cost if isinstance(cost, (int, float)) and status == 200 else None,
+                                "cost_usd": usage.get("cost"),
                                 "latency_seconds": time.monotonic() - started,
-                                "error": scrub(data["error"], self.key) if "error" in data else None})
+                                "error": data.get("error")}, key=self.key)
             if status == 200 and "error" not in data:
                 return data, attempt
             message = json.dumps(scrub(data.get("error"), self.key), ensure_ascii=False)[:500]
@@ -187,11 +268,11 @@ class JevSelector:
         for _ask in (1, 2):
             data, retried = self.call(body)
             transport_retries += retried
-            reported = data.get("usage") or {}
+            reported = data["usage"] if isinstance(data.get("usage"), dict) else {}
             usage["requests"] += 1
             for name in ("input_tokens", "output_tokens"):
                 usage[name] += reported.get(name) or 0
-            usage["cost_usd"] += reported.get("cost") or 0
+            usage["cost_usd"] += confirmed_cost(reported.get("cost")) or 0
             answer = (data.get("answers") or {}).get("action")
             if not isinstance(answer, dict) or answer.get("type") != "choice" or not isinstance(answer.get("choice"), str):
                 problems.append(f"schema: {json.dumps(answer)[:200]}")
@@ -242,7 +323,7 @@ def smoke_jev(config: EpisodeConfig, config_path: Path, post: Post | None = None
             emit("jev_summary", {"jev_verified": False, "status": "missing_key", "checked_at": checked,
                                  "error": f"JEV_API_KEY not set and not in {KEY_FILE}", "unverified": UNVERIFIED_IF_UNAVAILABLE})
             return 2
-        post = http(key, settings.timeout_seconds)
+        post = paid_http(key, settings.timeout_seconds, ledger)
     before = key_usage(post)
     selector = JevSelector(settings, post, ledger, key=key)
     command = config.command

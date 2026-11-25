@@ -249,7 +249,7 @@ def test_train_preserves_the_discarded_provider_charge_even_without_a_planner_tr
     original_init = jev.Ledger.__init__
 
     def init_ledger(self: Any, config: JevConfig) -> None:
-        assert config.ledger == JevConfig().ledger and config.cap_usd == .01 and config.max_call_usd == .01
+        assert config.ledger == JevConfig().ledger and config.cap_usd == .4 and config.max_call_usd == .4
         original_init(self, config.model_copy(update={"ledger": str(ledger)}))
 
     def post(*_args: Any) -> tuple[int, dict[str, Any]]:
@@ -267,8 +267,9 @@ def test_train_preserves_the_discarded_provider_charge_even_without_a_planner_tr
     monkeypatch.setattr(jev, "api_key", lambda: "test-only-key")
     monkeypatch.setattr(jev, "http", lambda *_args: post)
     monkeypatch.setattr(jev.Ledger, "__init__", init_ledger)
+    monkeypatch.setattr(jev, "shared_ledger_path", lambda: ledger)
     monkeypatch.setattr(curriculum, "emit", trace)
-    budget = {"cap_usd": .01, "max_call_usd": .01}
+    budget = {"cap_usd": .4, "max_call_usd": .4}
     status, summary, _, _ = train(tmp_path, monkeypatch, capsys, local_decisions=36, first_block=9, block=9,
         g4_minimum=9, diagnostic_runs=1, full_decisions=42, full_warmup_rollouts=1,
         c4_settings={"planner": {"backend": "deepseek"}, "jev": budget})
@@ -276,7 +277,7 @@ def test_train_preserves_the_discarded_provider_charge_even_without_a_planner_tr
     totals = jev.Ledger(JevConfig.model_validate(budget)).totals()
     assert totals["requests"] == summary["discarded_attempts"]["api_calls"] == 1
     assert totals["unconfirmed_requests"] == summary["discarded_attempts"]["api_unconfirmed_calls"] == int(in_flight)
-    assert totals["charged_usd"] == summary["discarded_attempts"]["api_charged_usd"] == (.01 if in_flight else .0025)
+    assert totals["charged_usd"] == summary["discarded_attempts"]["api_charged_usd"] == (.4 if in_flight else .0025)
 
 
 @pytest.mark.parametrize("fault", ["collect", "update", "save", "abrupt", "reset", "midpoint", "final"])
@@ -390,6 +391,54 @@ def test_train_resume_rolls_back_the_attempt_but_preserves_its_execution(
         assert [(c["status"], c["decisions"]) for c in candidates] == [("discarded", count), ("committed", count)]
         assert Path(candidates[0]["path"]).is_file()
         assert summary["checkpoint_candidates"][label]["attempt_id"] == retried["attempt_id"]
+
+
+@pytest.mark.parametrize("truncate_trace", [False, True])
+def test_completed_backend_step_is_counted_when_its_reply_is_lost(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], truncate_trace: bool) -> None:
+    from mc_diamond import curriculum
+
+    run_one = getattr(curriculum, "run_one")
+
+    def run_and_maybe_truncate(*args: Any, **kwargs: Any) -> Any:
+        row = run_one(*args, **kwargs)
+        if truncate_trace and row["attempt_id"] == "local-G2-2:1":
+            trace = Path(row["trace"])
+            trace.write_bytes(trace.read_bytes()[:12])
+        return row
+
+    monkeypatch.setattr(curriculum, "run_one", run_and_maybe_truncate)
+    status, summary, _, _ = train(tmp_path, monkeypatch, capsys, {"G2": {"lose_reply_attempts": ["local-G2-2:1"]}},
+        local_decisions=36, first_block=9, block=9, g4_minimum=9, diagnostic_runs=1, full_decisions=30,
+        full_warmup_rollouts=1)
+    assert status == 0
+    lost, = [row for row in summary["attempts"] if row["status"] == "discarded"]
+    assert lost["attempt_id"] == "local-G2-2:1" and lost["decisions"] == 1 and lost["active_ticks"] == 20
+    assert lost["unreturned_selections"] == 1
+    assert summary["training_decisions"] == {"committed": 66, "discarded": 1, "physical": 67, "complete": not truncate_trace}
+
+
+def test_interrupted_model_loading_remains_in_resume_wall_time(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from mc_diamond.cli import main
+    from mc_diamond.nanojev import NanoJevAdapter
+
+    status, summary, _, _ = train(tmp_path, monkeypatch, capsys, local_decisions=36, first_block=9, block=9,
+        g4_minimum=9, diagnostic_runs=1, full_decisions=30, full_warmup_rollouts=1)
+    assert status == 0
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--resume"])
+
+    def interrupted_load(*_args: Any) -> Any:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(NanoJevAdapter, "load", classmethod(interrupted_load))
+        assert main() == 130
+    interrupted = json.loads((tmp_path / "run" / "session.json").read_text())
+    assert interrupted["wall_seconds"] > summary["wall_seconds"]
+    assert main() == 0
+    resumed = json.loads((tmp_path / "run" / "summary.json").read_text())
+    assert resumed["wall_seconds"] > interrupted["wall_seconds"]
 
 
 def test_public_train_runs_local_blocks_the_connection_diagnostic_and_full_warmup_on_the_mock_backend(
