@@ -1,5 +1,11 @@
 # 확정한 결정
 
+## 2026-12-20 — 사용자 결정: 평가 실제 경과 상한과 PC 시간 예산 폐지
+
+- 사용자: "평가 상한 다 없애도 돼, 이제 그런 거 없어, 오래 걸려도 됨." 평가의 실제 경과 상한(C4 90분, G4 45분)과 180 PC시간 예산을 없앤다.
+- 반영: `configs/eval_c4.yaml`에서 `wall_limit_seconds`를 지웠고, G4 평가는 상한 없는 `configs/eval_g4.yaml`을 쓴다(`configs/g4.yaml`은 기존 진단용으로 남긴다). `ExperimentConfig.pc_hours`는 기본 `None`(시간 제한 없음)이다. budget은 평가 설정의 실제 경과 상한을 읽고, 없으면 활성 틱 한도까지 늘린 시간을 쓴다. 축소 사다리는 Jev 비용으로만 내려간다.
+- 유지: 과제 활성 틱 상한(과제 정의)과 Jev·F 합산 US$10.
+
 ## 2026-12-20 — #20 [T19] 처리량 benchmark·예산·experiment lock
 
 - **benchmark는 본 학습 코드 그대로를 작게 돈다.** `configs/benchmark.yaml`은 본 커리큘럼과 같은 실제 과제 설정(`curriculum/g1–g4.yaml`, `c4.yaml`)에 local 4×128결정(과제마다 완전 update 1회와 그 reset들), local 종료 G1–G3·C4 각 1회, full 워밍업 2 rollout(256)+완전 rollout·update 3회(384)를 준다. 난수 20020이다. `train`은 `benchmark=True`로 실제 과제를 허용하지만 summary에 `benchmark: true`, `main_training_lock: null`을 남기며 본 학습 시작점으로 쓰지 않는다.
@@ -14,7 +20,7 @@
   - A/B 선택 지연: 실측 NanoJev. J: 공용 ledger의 실제 C4 Jev 요청(`initial-diagnostic-c4`) 평균. F: J에 DeepSeek−7B 계획 지연 차×계획 호출 수를 더한다. S: 규칙 선택 시간 0으로 둔다(측정하지 않음, 환경·7B 계획 시간은 포함).
   - G4: local G4 시도의 틱당 시간에서 update 몫을 빼고 18,000틱·45분 한도로 늘린다.
   - Jev 비용 = 추정 결정 수×실측 요청당 비용, F는 DeepSeek 계획 호출 비용을 더한다. 남은 상한 = US$10 − ledger 청구 합.
-- **축소 사다리(결과 전 고정).** (core, checkpoint 3) → (core, 2) → (reduced, 2) 중 시간과 Jev 비용이 모두 맞는 첫 단계를 고른다. 시간 한도는 PLAN §11.1의 남은 행 90+10+27+13=140시간이다. 선택 L7B/R·추가 난수·J의 G4는 애초에 예정하지 않았다. 어느 단계도 맞지 않으면 `freeze-experiment`가 거부하고 부족량을 사용자에게 보고한다(임의 증액·군 삭제 없음).
+- **축소 사다리(결과 전 고정).** (core, checkpoint 3) → (core, 2) → (reduced, 2) 중 시간과 Jev 비용이 모두 맞는 첫 단계를 고른다. 처음 정한 시간 한도는 PLAN §11.1의 남은 행 90+10+27+13=140시간이었으나 같은 날 사용자 결정으로 없앴다(위 절). 선택 L7B/R·추가 난수·J의 G4는 애초에 예정하지 않았다. 어느 단계도 맞지 않으면 `freeze-experiment`가 거부하고 부족량을 사용자에게 보고한다(임의 증액·군 삭제 없음).
 - **lock은 설정 파일에서 읽는다.** J/F Jev 설정은 최종 C4 설정(`configs/eval_c4.yaml`)의 `jev`, F 계획기는 `DeepSeekPlannerConfig` 기본값(추론 끔)이다. 평가 설정·episode 설정·예산·benchmark·정보 감사·기준 문서 hash와 미검증 질문 목록도 남긴다. lock 파일은 덮어쓰지 않는다.
 - **실제 backend는 step 영수증을 쓰지 않는다.** 실제 bridge에는 `--step-journal`이 없다. 이것을 넣으면 bridge 파일이 바뀌어 시계 fingerprint와 63조건 인증을 다시 해야 한다. 그래서 실제 과제의 시도 기록에는 `step_journal`을 두지 않는다. 응답이 유실되면 trace로만 집계하고 그 시도를 불완전(`execution_complete=false`)으로 표시한다. #19의 mock 영수증 경로는 그대로다.
 - **update 시간 기록.** PPO update 보고에 `seconds`를 더했다. 학습 summary에 GPU 최고 할당량(`gpu_peak_bytes`, 재개 세션 중 최대)을 남긴다.

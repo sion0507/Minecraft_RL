@@ -26,8 +26,9 @@ from .jev import Ledger
 from .schema import Contract, DeepSeekPlannerConfig, EpisodeConfig, JevConfig
 
 ROOT = Path(__file__).resolve().parents[2]
-C4_TICKS, C4_WALL = 36000, 5400.  # PLAN §9.3 final C4: 30 active minutes, 90 real minutes
-G4_TICKS, G4_WALL = 18000, 2700.  # PLAN §9.4
+# Active-tick limits of the tasks (PLAN 8.2, 9.3-9.4). Real-time limits come from the evaluation run configs; the
+# user removed them on 2026-12-20, so a run lasts as long as its active ticks take.
+C4_TICKS, G4_TICKS = 36000, 18000
 WARMUP, LOCAL = 256, 15000
 ACTOR_FULL = LOCAL - WARMUP  # PLAN 8.3: 14,744 full actor decisions after the critic-only warmup
 FIRST, G4_MINIMUM = 1000, 6000  # PLAN 8.2: the first block of each task and the G4 minimum
@@ -45,8 +46,9 @@ class ExperimentConfig(Contract):
     lock: str = "experiment_lock.json"
     group: Literal["B"] = "B"
     train_seed: int = 11
-    # PLAN §11.1 rows still ahead (the 20+20 already-used rows are not counted again)
-    pc_hours: dict[str, float] = Field(default_factory=lambda: {"training": 90., "checkpoint": 10., "final": 27., "reserve": 13.})
+    # PC-hour pool the ladder must fit (PLAN 11.1 rows still ahead were 90+10+27+13). None: no time limit (user
+    # decision 2026-12-20); the ladder then moves only for the Jev cap and hours are reported, not enforced.
+    pc_hours: dict[str, float] | None = None
     margin: float = Field(default=.2, ge=0)
     jev_contexts: list[str]  # ledger contexts of actual C4 Jev decisions
     f_planner_contexts: list[str]  # ledger contexts of DeepSeek V4.1 Flash planner requests
@@ -91,7 +93,7 @@ def ledger_rows(contexts: list[str]) -> list[dict[str, Any]]:
             if row.get("context") in contexts and row.get("status") == 200 and row.get("cost_usd") is not None]
 
 
-def plan_ladder(fixed_hours: float, run_seconds: dict[str, float], available: float,
+def plan_ladder(fixed_hours: float, run_seconds: dict[str, float], available: float | None,
                 cost_usd: dict[str, float], remaining_usd: float, margin: float) -> dict[str, Any]:
     """The first ladder step whose hours and Jev cost fit; the last step with its shortfall when none does."""
     options: list[dict[str, Any]] = []
@@ -103,10 +105,11 @@ def plan_ladder(fixed_hours: float, run_seconds: dict[str, float], available: fl
         usd = (1 + margin) * runs * (cost_usd["J"] + cost_usd["F"])
         options.append({"scale": scale, "checkpoints": checkpoints, "c4_runs_per_group": runs, "hours": hours,
                         "final_hours": (1 + margin) * final, "usd": usd,
-                        "fits": hours <= available and usd <= remaining_usd})
+                        "fits": (available is None or hours <= available) and usd <= remaining_usd})
     chosen = next((option for option in options if option["fits"]), options[-1])
     return {"options": options, "chosen": chosen, "feasible": chosen["fits"],
-            "shortfall_hours": max(0., chosen["hours"] - available), "shortfall_usd": max(0., chosen["usd"] - remaining_usd)}
+            "shortfall_hours": 0. if available is None else max(0., chosen["hours"] - available),
+            "shortfall_usd": max(0., chosen["usd"] - remaining_usd)}
 
 
 def budget(path: Path) -> int:
@@ -175,9 +178,16 @@ def budget(path: Path) -> int:
     selector = {"A": latency["selection_seconds"] / latency["selections"], "J": fmean(r["latency_seconds"] for r in jev), "S": 0.}
     qwen = latency["planner_seconds"] / latency["planner_calls"] if latency["planner_calls"] else 0.
 
+    evaluation_path = directory / config.evaluation
+    evaluation = EvaluationConfig.model_validate(yaml.safe_load(evaluation_path.read_text(encoding="utf-8")))
+    limits = {task: EpisodeConfig.model_validate(yaml.safe_load((evaluation_path.parent / name).read_text(encoding="utf-8")))
+              .wall_limit_seconds for task, name in evaluation.episodes.items()}
+    c4_wall = limits["C4"] if limits["C4"] is not None else float("inf")
+    g4_wall = limits["G4"] if limits["G4"] is not None else float("inf")
+
     def episode(seconds_per_tick: float) -> tuple[float, float]:
         """Wall seconds and decisions of one final C4 run at this pace, up to whichever limit comes first."""
-        wall = min(C4_WALL, C4_TICKS * seconds_per_tick)
+        wall = min(c4_wall, C4_TICKS * seconds_per_tick)
         return wall, wall / seconds_per_tick * per_tick
 
     walls = {group: episode(rest + per_tick * value)[0] for group, value in selector.items()}
@@ -190,7 +200,7 @@ def budget(path: Path) -> int:
     if not g4_ticks:
         raise ValueError("The benchmark measured no G4 ticks")
     # Evaluation never updates: G4's share of the in-attempt PPO time comes off its pace.
-    walls["G4"] = min(G4_WALL, G4_TICKS * (seconds(g4) - inside * g4_decisions / local_decisions) / g4_ticks)
+    walls["G4"] = min(g4_wall, G4_TICKS * (seconds(g4) - inside * g4_decisions / local_decisions) / g4_ticks)
     jev_cost, deepseek_cost = fmean(r["cost_usd"] for r in jev), fmean(r["cost_usd"] for r in deepseek)
     cost = {"J": j_decisions * jev_cost,
             "F": f_decisions * jev_cost + walls["F"] / f_pace * planner_per_tick * deepseek_cost}
@@ -198,7 +208,7 @@ def budget(path: Path) -> int:
     main = CurriculumConfig.model_validate(yaml.safe_load((directory / config.curriculum).read_text(encoding="utf-8")))
     local_end = main.diagnostic_runs * sum(diagnostic[t]["wall_seconds"] for t in TASKS[:3])
     fixed = h_train + (local_end + walls["A"]) / 3600
-    available = sum(config.pc_hours.values())
+    available = None if config.pc_hours is None else sum(config.pc_hours.values())
     plan = plan_ladder(fixed, walls, available, cost, JevConfig().cap_usd - spent, config.margin)
     report = {
         "benchmark": str((directory / config.benchmark_output).resolve()), "created_at": time.time(),
@@ -221,9 +231,6 @@ def budget(path: Path) -> int:
                 "f_planner_usd_per_request": deepseek_cost, "per_run_usd": cost, "spent_usd": spent,
                 "cap_usd": JevConfig().cap_usd},
         "pc_hours_available": available, "margin": config.margin, **plan,
-        # PLAN 11.1.1-11.1.2 first-attempt caps against the 27 h final row; the measured estimate is chosen.final_hours
-        "final_caps_hours": {"core": 37.5, "reduced": 25.5, "core_with_s": 39., "reduced_with_s": 27., "f_core": 7.5,
-                             "f_reduced": 4.5, "final_row": config.pc_hours["final"]},
         "group_run_hours": {group: (1 + config.margin) * seconds_per_run / 3600 for group, seconds_per_run in walls.items()},
         "notes": ["C4 run times extrapolate the one measured connection run to the 36,000-tick or 90-minute limit",
                   "J/F selector time and cost are the actual Jev C4 requests of the ledger; F adds the DeepSeek-minus-7B "

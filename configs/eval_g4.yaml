@@ -1,0 +1,6 @@
+# Final G4 (PLAN §9.4): fixed G4 snapshot and iron pickaxe, 18,000 active ticks; no real-time limit (user 2026-12-20).
+backend: rpc
+command: [node, bridge/minecraft.js, --task, G4]
+rpc_timeout_seconds: 180.0
+max_decisions: 18000
+goal: {goal_id: g4-diamond, kind: mine_diamond, target: diamond, quantity: 1}

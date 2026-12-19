@@ -29,6 +29,10 @@ def test_ladder_takes_the_first_fitting_step_and_reports_the_shortfall_when_none
     assert not short["feasible"] and short["shortfall_hours"] == pytest.approx(4.) and short["chosen"]["scale"] == "reduced"
     # The Jev cap alone also moves down the ladder: core costs 5 x 0.2, reduced 3 x 0.2.
     assert chosen(100., usd=.7)["chosen"]["scale"] == "reduced" and not chosen(100., usd=.5)["feasible"]
+    # No time limit (user decision 2026-12-20): any hours keep the core plan; only the Jev cap moves it.
+    unlimited = plan_ladder(1000., walls, None, cost, 10., 0.)
+    assert unlimited["feasible"] and (unlimited["chosen"]["scale"], unlimited["chosen"]["checkpoints"]) == ("core", 3)
+    assert plan_ladder(1000., walls, None, cost, .7, 0.)["chosen"]["scale"] == "reduced"
     with_margin = plan_ladder(100., walls, 140., cost, 10., .2)["options"][0]
     assert with_margin["hours"] == pytest.approx(100. + 1.2 * 35.) and with_margin["usd"] == pytest.approx(1.2)
 
@@ -63,6 +67,10 @@ def setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         {"context": "f", "status": 200, "cost_usd": .0006, "latency_seconds": 1.2}] * 2
     ledger.write_text("".join(json.dumps(row) + "\n" for row in rows))
     monkeypatch.setattr(experiment, "Ledger", lambda config: jev.Ledger(config.model_copy(update={"ledger": str(ledger)})))
+    final = yaml.safe_load((tmp_path / "C4.yaml").read_text())
+    (tmp_path / "final_c4.yaml").write_text(yaml.safe_dump({**final, "jev": {"mode": "sampling", "seed": 7}}))
+    (tmp_path / "evaluation.yaml").write_text(yaml.safe_dump({"episodes": {"C4": "final_c4.yaml", "G4": "G4.yaml"},
+        "scale": "core", "evaluation_seeds": [21001, 21002, 21003, 21004, 21005], "g4_seeds": [21101, 21102, 21103]}))
     (tmp_path / "experiment.yaml").write_text(yaml.safe_dump({
         "curriculum": "curriculum.yaml", "benchmark": "benchmark.yaml", "benchmark_output": "bench",
         "budget_output": "budget.json", "evaluation": "evaluation.yaml", "information_audit": "audit.jsonl",
@@ -102,10 +110,6 @@ def test_benchmark_budget_and_freeze_pin_the_main_run(
     # 36,000 ticks at the mock's 20 ticks a decision: 1,800 Jev decisions; the mock C4 never plans, so F adds nothing.
     assert api["per_run_usd"]["F"] == api["per_run_usd"]["J"] == pytest.approx(1800 * .0003)
 
-    final = yaml.safe_load((tmp_path / "C4.yaml").read_text())
-    (tmp_path / "final_c4.yaml").write_text(yaml.safe_dump({**final, "jev": {"mode": "sampling", "seed": 7}}))
-    (tmp_path / "evaluation.yaml").write_text(yaml.safe_dump({"episodes": {"C4": "final_c4.yaml", "G4": "G4.yaml"},
-        "scale": "core", "evaluation_seeds": [21001, 21002, 21003, 21004, 21005], "g4_seeds": [21101, 21102, 21103]}))
     (tmp_path / "audit.jsonl").write_text(json.dumps({"type": "information_summary", "data": {"information_verified": True}}) + "\n")
     status, last = cli(monkeypatch, capsys, "freeze-experiment", "--config", str(config))
     lock = json.loads((tmp_path / "experiment_lock.json").read_text())
