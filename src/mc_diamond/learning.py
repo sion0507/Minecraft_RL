@@ -1,6 +1,7 @@
 """Saved macro transitions, SMDP GAE and PPO over NanoJev's existing trainable heads."""
 
 import math
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass, fields, replace
 from pathlib import Path
@@ -407,6 +408,7 @@ class EpisodeLearner:
 
     def update(self) -> None:
         if self.rows:
+            started = time.monotonic()
             if self.table_rate is None:
                 report = self.ppo.update(self.rows)
             else:
@@ -420,6 +422,7 @@ class EpisodeLearner:
                 decisions = sum(not row.cancelled for row in self.rows)
                 report["collected_decisions"] = decisions
                 remaining = max(0, remaining - decisions)
+            report["seconds"] = time.monotonic() - started  # #20 budget: update time apart from collection
             self.update_reports.append(report)
             self.updates += bool(report["valid_transitions"])
             self.set_warmup_remaining(remaining)

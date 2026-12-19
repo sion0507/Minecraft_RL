@@ -1,0 +1,16 @@
+# #20 throughput benchmark (PLAN §11.2): the main tasks and training code at small budgets, never a main-run start.
+# Local: one complete 128-decision update per task with its resets. Local end: G1-G3 and C4 once each (C4 also
+# measures a whole final-length run). Full: the 2-rollout critic warmup, then 3 complete rollout+update cycles.
+tasks:
+  G1: curriculum/g1.yaml
+  G2: curriculum/g2.yaml
+  G3: curriculum/g3.yaml
+  G4: curriculum/g4.yaml
+full: curriculum/c4.yaml
+local_decisions: 512
+first_block: 128
+block: 128
+g4_minimum: 128
+full_decisions: 640
+diagnostic_runs: 1
+model: {checkpoint: ../checkpoints/nanojev, mode: sampling, seed: 20020}

@@ -1,7 +1,7 @@
 """Local curriculum, connection diagnostic and full training with episode-boundary recovery.
 
 Local advantages subtract the return table (user decision 2026-11-15, #56); full keeps the neural critic and its
-critic-only warmup. The locked main run is #21: until the experiment lock (#20) exists, only mock tasks run here.
+critic-only warmup. Actual tasks run only as the #20 throughput benchmark or under a verified experiment lock (#21).
 """
 
 import fcntl
@@ -93,7 +93,8 @@ def next_task(counts: Mapping[str, int], recent: Mapping[str, Sequence[bool]], r
     return max(TASKS, key=failure_rate), "failure_rate"  # max keeps the first of equals: G1 -> G4
 
 
-def check_tasks(episodes: Mapping[str, EpisodeConfig]) -> None:
+def check_tasks(episodes: Mapping[str, EpisodeConfig]) -> bool:
+    """Refuses actual tasks that differ from PLAN 8.2 and paid planning off the shared ledger; True when any is actual."""
     actual = [name for name, episode in episodes.items() if episode.backend != "mock"]
     for name in actual:
         episode = episodes[name]
@@ -102,26 +103,32 @@ def check_tasks(episodes: Mapping[str, EpisodeConfig]) -> None:
                 or (episode.planner is None) != (name != "C4")):
             raise ValueError(f"{name} is not the fixed task of PLAN 8.2: goal {FIXED[name]}, the bridge's own --task {name} "
                              "start and tick limit, a planner for C4 only")
-    if actual:
-        raise ValueError("Actual main training needs the experiment lock (#20) and runs in #21; this command runs mock tasks only")
     c4 = episodes["C4"]
     if c4.planner is not None and c4.planner.backend == "deepseek" and c4.jev is not None:
         shared = JevConfig()
         if c4.jev.cap_usd > shared.cap_usd or Path(c4.jev.ledger).expanduser().resolve() != Path(shared.ledger).expanduser().resolve():
             raise ValueError("Paid C4 planning must use the shared Jev ledger and a cap of at most US$10")
+    return bool(actual)
 
 
 class BoundaryWriteError(Exception):
     """A verified reset cannot start collecting until the checkpoint is on disk."""
 
 
-def train(path: Path, output: Path, *, resume: bool = False) -> int:
+def train(path: Path, output: Path, *, resume: bool = False, lock: Path | None = None, benchmark: bool = False) -> int:
+    """Mock tasks run freely; actual ones only as the #20 benchmark (never a main-run start) or under a matching lock."""
     try:
         config = CurriculumConfig.model_validate(yaml.safe_load(path.read_text(encoding="utf-8")))
         files = {**{str(name): path.parent / file for name, file in config.tasks.items()}, "C4": path.parent / config.full}
         episodes = {name: EpisodeConfig.model_validate(yaml.safe_load(file.read_text(encoding="utf-8")))
                     for name, file in files.items()}
-        check_tasks(episodes)
+        actual = check_tasks(episodes)
+        if benchmark and lock is not None:
+            raise ValueError("The benchmark is not the locked main run")
+        if actual and not benchmark and lock is None:
+            raise ValueError("Actual main training needs the experiment lock (#20): pass --lock")
+        from .experiment import verify_lock
+        locked = verify_lock(lock, path) if lock is not None else None
         output = output.resolve()
         recovery = output / "recovery.pt"
         if resume:
@@ -129,12 +136,13 @@ def train(path: Path, output: Path, *, resume: bool = False) -> int:
                 raise ValueError("No complete episode boundary in the requested output directory")
         else:
             output.mkdir(parents=True, exist_ok=False)
-        with (output / ".training.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with (output / ".training.lock").open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
             started = time.monotonic()
             prior_seconds, wall_time_complete = start_session(output)
             try:
-                return run_training(path, output, config, files, episodes, resume, started, prior_seconds, wall_time_complete)
+                return run_training(path, output, config, files, episodes, resume, started, prior_seconds, wall_time_complete,
+                                    mode={"mock": not actual, "benchmark": benchmark, "main_training_lock": locked})
             except (Exception, KeyboardInterrupt) as failure:
                 finish_session(output, prior_seconds + time.monotonic() - started, wall_time_complete)
                 if isinstance(failure, KeyboardInterrupt):
@@ -149,7 +157,7 @@ def train(path: Path, output: Path, *, resume: bool = False) -> int:
 
 def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict[str, Path],
                  episodes: dict[str, EpisodeConfig], resume: bool, started: float, prior_seconds: float,
-                 wall_time_complete: bool) -> int:
+                 wall_time_complete: bool, mode: dict[str, Any]) -> int:
     import torch
 
     from .learning import EpisodeLearner
@@ -166,6 +174,7 @@ def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict
         "configuration": settings, "tasks": task_settings, "backbone": backbone, "initial_heads": parameter_hash(model.choice),
         "fixtures": {name: hashlib.sha256((files[name].parent / episode.fixture).read_bytes()).hexdigest()
                      for name, episode in episodes.items() if episode.fixture is not None},
+        **mode,
     }
     recovery = output / "recovery.pt"
     checkpoint = load_boundary(recovery, provenance) if resume else None
@@ -177,7 +186,7 @@ def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict
     midpoint = config.full_decisions // 2
     candidate_counts = {"local": config.local_decisions, "full_mid": midpoint, "final": config.full_decisions}
     state: dict[str, Any] = checkpoint["state"] if checkpoint is not None else {
-        "summary": {"phase": "local", "error": None, "mock": True, "main_training_lock": None, "run_id": uuid4().hex,
+        "summary": {"phase": "local", "error": None, **mode, "run_id": uuid4().hex,
                     "config": settings, "tasks": task_settings, "diagnostic": None, "full": None,
                     "backbone_unchanged": None, "episodes": [], "checkpoint_candidates": {},
                     "local": {"decisions": 0, "blocks": [], "tasks": {
@@ -225,10 +234,12 @@ def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict
             number += 1
         stem = f"{identity}-{number}"
         record = attempts / f"{stem}.json"
-        step_journal = attempts / f"{stem}.steps.jsonl"
+        # Only the mock backend writes step receipts; an actual lost reply leaves the attempt marked incomplete (#20).
+        step_journal = attempts / f"{stem}.steps.jsonl" if episodes[name].backend == "mock" else None
         attempt: dict[str, Any] = {"phase": phase, "task": name, "attempt_id": f"{identity}:{number}",
-                                   "trace": str(output / f"{stem}.jsonl.gz"), "step_journal": str(step_journal),
-                                   "started_at": time.time(), **extra}
+                                   "trace": str(output / f"{stem}.jsonl.gz"), "started_at": time.time(), **extra}
+        if step_journal is not None:
+            attempt["step_journal"] = str(step_journal)
         write_json(record, attempt, durable=True)
         attempt_started = time.monotonic()
         candidate = None
@@ -440,6 +451,8 @@ def run_training(path: Path, output: Path, config: CurriculumConfig, files: dict
     discarded = [row for row in records if row["status"] == "discarded"]
     discarded_decisions = sum(row["decisions"] for row in discarded if row["phase"] != "diagnostic")
     audited = {row["attempt_id"] for row in records}
+    if torch.cuda.is_available():  # per session; a resumed run keeps the highest (#21)
+        summary["gpu_peak_bytes"] = max(summary.get("gpu_peak_bytes", 0), torch.cuda.max_memory_allocated())
     summary.update(attempts=records, checkpoint_history=history,
                    training_decisions={"committed": committed, "discarded": discarded_decisions,
                                        "physical": committed + discarded_decisions,

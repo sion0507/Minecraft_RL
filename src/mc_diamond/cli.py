@@ -42,10 +42,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="mc-diamond")
     parser.add_argument("command", choices=["doctor", "smoke-episode", "smoke-movement", "smoke-macros", "verify-clock", "prepare-world",
                                             "audit-information", "evaluate", "smoke-model", "smoke-planner", "smoke-ppo", "smoke-jev", "pilot-wood", "pilot-signal", "train",
-                                            "diagnose-g4", "diagnose-initial"])
+                                            "diagnose-g4", "diagnose-initial", "benchmark", "budget", "freeze-experiment"])
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--output", type=Path, default=Path("runs/wood-pilot"))
     parser.add_argument("--resume", action="store_true", help="train: resume from the last saved episode boundary")
+    parser.add_argument("--lock", type=Path, help="train: the experiment lock (#20) required for actual tasks")
     parser.add_argument("--correction-reason")
     parser.add_argument("--correction-lr", type=float)
     parser.add_argument("--initial-evaluation-reference",type=Path)
@@ -66,8 +67,8 @@ def main() -> int:
         parser.error("Initial signal exceptions apply only to pilot-signal")
     if args.phase is not None and args.command != "diagnose-g4":
         parser.error("--phase applies only to diagnose-g4")
-    if args.resume and args.command != "train":
-        parser.error("--resume applies only to train")
+    if (args.resume or args.lock) and args.command != "train":
+        parser.error("--resume and --lock apply only to train")
     if args.command == "prepare-world" and args.start is None and args.g4 is None:
         parser.error("prepare-world requires --start X Y Z or --g4 X Y Z")
     try:
@@ -84,7 +85,14 @@ def main() -> int:
             if "--output" not in sys.argv:
                 raise ValueError("train requires --output: a new directory, or the same directory with --resume")
             from .curriculum import train
-            return train(args.config, args.output, resume=args.resume)
+            return train(args.config, args.output, resume=args.resume, lock=args.lock)
+        if args.command in {"benchmark", "budget", "freeze-experiment"}:
+            from . import experiment
+            if args.command == "benchmark":
+                if "--output" not in sys.argv:
+                    raise ValueError("benchmark requires --output (a new directory)")
+                return experiment.benchmark(args.config, args.output)
+            return experiment.budget(args.config) if args.command == "budget" else experiment.freeze(args.config)
         with args.config.open(encoding="utf-8") as handle:
             config = EpisodeConfig.model_validate(yaml.safe_load(handle))
         if args.command == "pilot-wood":

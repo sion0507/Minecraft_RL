@@ -1,5 +1,26 @@
 # 확정한 결정
 
+## 2026-12-20 — #20 [T19] 처리량 benchmark·예산·experiment lock
+
+- **benchmark는 본 학습 코드 그대로를 작게 돈다.** `configs/benchmark.yaml`은 본 커리큘럼과 같은 실제 과제 설정(`curriculum/g1–g4.yaml`, `c4.yaml`)에 local 4×128결정(과제마다 완전 update 1회와 그 reset들), local 종료 G1–G3·C4 각 1회, full 워밍업 2 rollout(256)+완전 rollout·update 3회(384)를 준다. 난수 20020이다. `train`은 `benchmark=True`로 실제 과제를 허용하지만 summary에 `benchmark: true`, `main_training_lock: null`을 남기며 본 학습 시작점으로 쓰지 않는다.
+- **실제 과제는 benchmark 또는 일치하는 lock에서만.** `train --lock`은 lock의 curriculum 경로가 같고 `state`(src·bridge·pyproject·uv.lock 파일 hash, 커리큘럼·과제 설정 hash, NanoJev manifest hash, C4 계획기 설정, snapshot.json hash, 시계 인증서)가 지금과 같을 때만 실행한다. 다르면 어긋난 항목 이름과 함께 거부한다. Qwen 가중치는 `qwen_files.json`(코드 hash에 포함)으로 적재 때마다 검사한다.
+- **예산식(PLAN §11.2).** H_train = Σ_task(본 배분×과제별 결정당 시간) + 14,744/q_full,PPO + H_warm + overhead.
+  - 과제별 결정당 시간 = 그 과제의 시도 시간에서 시도 안 update의 결정 비례 몫을 뺀 수집 시간 + local update 평균 몫.
+  - 본 배분은 첫 블록 1,000씩, G4 최소 6,000이고, 실패율로 정해지는 나머지 6,000은 가장 느린 과제로 잡는다(상한).
+  - full은 수집 시간(update 제외)을 결정 수로 나누고 워밍업 update와 PPO update를 따로 더한다. 워밍업을 q_full에 다시 넣지 않는다.
+  - overhead = 전체 경과 − 확정 시도 시간 − 단계 마지막 update. 모델 적재, 폐기된 시도, 경계 저장이 여기에 들어간다.
+  - 학습 시간에는 여유를 붙이지 않고 모든 평가 시간에만 20%를 붙인다.
+- **평가 시간 추정.** 군별 실측이 없으므로 benchmark의 C4 연결 진단 1회에서 환경·계획 시간/활성틱(선택 시간 제외)과 결정/틱을 잰다. 각 군의 선택 지연을 더해 36,000틱·90분 중 먼저 오는 한도까지 늘린다.
+  - A/B 선택 지연: 실측 NanoJev. J: 공용 ledger의 실제 C4 Jev 요청(`initial-diagnostic-c4`) 평균. F: J에 DeepSeek−7B 계획 지연 차×계획 호출 수를 더한다. S: 규칙 선택 시간 0으로 둔다(측정하지 않음, 환경·7B 계획 시간은 포함).
+  - G4: local G4 시도의 틱당 시간에서 update 몫을 빼고 18,000틱·45분 한도로 늘린다.
+  - Jev 비용 = 추정 결정 수×실측 요청당 비용, F는 DeepSeek 계획 호출 비용을 더한다. 남은 상한 = US$10 − ledger 청구 합.
+- **축소 사다리(결과 전 고정).** (core, checkpoint 3) → (core, 2) → (reduced, 2) 중 시간과 Jev 비용이 모두 맞는 첫 단계를 고른다. 시간 한도는 PLAN §11.1의 남은 행 90+10+27+13=140시간이다. 선택 L7B/R·추가 난수·J의 G4는 애초에 예정하지 않았다. 어느 단계도 맞지 않으면 `freeze-experiment`가 거부하고 부족량을 사용자에게 보고한다(임의 증액·군 삭제 없음).
+- **lock은 설정 파일에서 읽는다.** J/F Jev 설정은 최종 C4 설정(`configs/eval_c4.yaml`)의 `jev`, F 계획기는 `DeepSeekPlannerConfig` 기본값(추론 끔)이다. 평가 설정·episode 설정·예산·benchmark·정보 감사·기준 문서 hash와 미검증 질문 목록도 남긴다. lock 파일은 덮어쓰지 않는다.
+- **실제 backend는 step 영수증을 쓰지 않는다.** 실제 bridge에는 `--step-journal`이 없다. 이것을 넣으면 bridge 파일이 바뀌어 시계 fingerprint와 63조건 인증을 다시 해야 한다. 그래서 실제 과제의 시도 기록에는 `step_journal`을 두지 않는다. 응답이 유실되면 trace로만 집계하고 그 시도를 불완전(`execution_complete=false`)으로 표시한다. #19의 mock 영수증 경로는 그대로다.
+- **update 시간 기록.** PPO update 보고에 `seconds`를 더했다. 학습 summary에 GPU 최고 할당량(`gpu_peak_bytes`, 재개 세션 중 최대)을 남긴다.
+- **명령 형식.** AGENTS의 예정 명령 `train --group B --train-seed 11 --lock …`을 실제 형식 `train --config configs/curriculum.yaml --lock configs/experiment_lock.json --output runs/issue-21/main`으로 바꿨다. 군과 난수는 lock과 커리큘럼이 고정한다.
+- **Java 갱신에 따른 재인증.** Ubuntu가 2026-11-17 OpenJDK를 21.0.12.1→21.0.13.1로 자동 갱신해 시계 fingerprint가 바뀌었다(이전 `5b14eaa5…`). README 규칙대로 63조건 `verify-clock`과 정보 감사를 다시 실행한다. 이전 인증서 사본은 `runs/issue-20/clock-verification-java21.0.12.1.json`이다.
+
 ## 2026-11-25 — #19 리뷰 수정
 
 - 성능 후보를 저장하는 결정에서 전이 유효성을 확인한다. 비종료 운영 절단은 다음 상태로 bootstrap하고 과제 자체가 정상 종료되면 terminal로 저장한다. 불안정 경계에서 나온 미확정 후보는 선택 대상에서 제외한다.

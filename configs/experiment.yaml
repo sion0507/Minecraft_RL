@@ -1,0 +1,20 @@
+# #20 (T19): benchmark -> budget -> freeze-experiment; `train --lock experiment_lock.json` runs #21.
+curriculum: curriculum.yaml
+benchmark: benchmark.yaml
+benchmark_output: ../runs/issue-20/benchmark
+budget_output: ../runs/issue-20/budget.json
+evaluation: evaluation.yaml
+information_audit: ../runs/issue-20/audit-information.jsonl
+lock: experiment_lock.json
+group: B
+train_seed: 11
+jev_contexts: [initial-diagnostic-c4]  # actual C4 Jev decisions (#16, #17)
+f_planner_contexts: [issue-17-deepseek, f_planner]  # actual DeepSeek V4.1 Flash planner requests
+checkpoint_seeds: [17001, 17002, 17003]
+unverified:
+  - "Generalisation to other worlds: one fixed world (seed -5755571633112603064) only"
+  - "C4/G4 run times beyond the one measured C4 connection run are extrapolated, not measured per group"
+  - "F (DeepSeek V4.1 Flash) on full C4 runs: only the planner latency/cost of #17 and one smoke request are measured"
+  - "Provider routing of Jev and DeepSeek is not pinned; differences between providers are a limitation"
+  - "Real backend step receipts are not journalled: a lost reply leaves the attempt's work marked incomplete"
+  - "Robot, on-device, cloud-split or CPU real-time claims are out of scope"

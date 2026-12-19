@@ -1,0 +1,9 @@
+# Final C4 (PLAN §9.3): the training C4 task with the 90-minute real limit; J/F select with the same Jev settings.
+backend: rpc
+command: [node, bridge/minecraft.js, --task, C4]
+rpc_timeout_seconds: 180.0
+max_decisions: 36000
+wall_limit_seconds: 5400.0
+goal: {goal_id: c4-diamond, kind: mine_diamond, target: diamond, quantity: 1}
+planner: {backend: local_7b, checkpoint: ../checkpoints/qwen2.5-7b, max_new_tokens: 256}
+jev: {model: typesafe/jev-1.13, mode: sampling, cap_usd: 10.0}
