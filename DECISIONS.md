@@ -19,6 +19,7 @@
 - **실제 backend는 step 영수증을 쓰지 않는다.** 실제 bridge에는 `--step-journal`이 없다. 이것을 넣으면 bridge 파일이 바뀌어 시계 fingerprint와 63조건 인증을 다시 해야 한다. 그래서 실제 과제의 시도 기록에는 `step_journal`을 두지 않는다. 응답이 유실되면 trace로만 집계하고 그 시도를 불완전(`execution_complete=false`)으로 표시한다. #19의 mock 영수증 경로는 그대로다.
 - **update 시간 기록.** PPO update 보고에 `seconds`를 더했다. 학습 summary에 GPU 최고 할당량(`gpu_peak_bytes`, 재개 세션 중 최대)을 남긴다.
 - **명령 형식.** AGENTS의 예정 명령 `train --group B --train-seed 11 --lock …`을 실제 형식 `train --config configs/curriculum.yaml --lock configs/experiment_lock.json --output runs/issue-21/main`으로 바꿨다. 군과 난수는 lock과 커리큘럼이 고정한다.
+- **pillar는 가장 낮은 디딤 턱까지만(1차 benchmark 결함 수정).** 1차 benchmark(`runs/issue-20/benchmark-pillar-trap/`)에서 결정의 상당수가 후보 0개 강제 대기였다. full C4 527/640, local G2 79/128, G3 107/128, 진단 G2 425/459, G3 717/772였다. 여섯 경우 모두 `pillar_up` 직후 `place_or_equip`을 거쳐 막혔다. `ascent_choices`가 옆에 벽만 있으면 headroom이 허락하는 최대 4칸까지 쌓았다. 그래서 낮은 벽을 넘어 디딜 곳 없는 1칸 기둥 위(예: y 73→77→81)에 섰다. 이제 pillar 높이는 옆 칸이 설 수 있는(지지·발·머리 비어 있음·위험 없음) 가장 낮은 높이다. 4칸 안에 그런 턱이 없으면 pillar를 내지 않고 기존 stair_up 경로로 간다. 후보 생성 코드라 시계 fingerprint와 63조건 인증은 그대로다. 정보 감사와 benchmark를 다시 실행한다.
 - **Java 갱신에 따른 재인증.** Ubuntu가 2026-11-17 OpenJDK를 21.0.12.1→21.0.13.1로 자동 갱신해 시계 fingerprint가 바뀌었다(이전 `5b14eaa5…`). README 규칙대로 63조건 `verify-clock`과 정보 감사를 다시 실행한다. 이전 인증서 사본은 `runs/issue-20/clock-verification-java21.0.12.1.json`이다.
 
 ## 2026-11-25 — #19 리뷰 수정

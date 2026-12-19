@@ -227,3 +227,20 @@ def test_walkable_high_or_diagonal_ore_is_approached_without_cutting() -> None:
         o = scene("dirt", ore, inventory={"stone_pickaxe": 1}, tool="stone_pickaxe", tool_durability=131)
         saved = generate_resource_candidates(o, Goal(goal_id="iron", kind="collect", target="iron_ore", quantity=3))
         assert saved.candidates and all(c.action_kind == "move_observed" for c in saved.candidates), target
+
+
+def test_a_pillar_stops_at_the_lowest_ledge_it_can_step_onto_and_is_not_offered_without_one() -> None:
+    """#20 benchmark: pillar_up climbed its full 4 blocks past a low wall onto a lone column (G3 y 68->72, full C4
+    73->77->81) where no candidate was left: 107/128 local G3 and 527/640 full C4 decisions became forced waits."""
+    from mc_diamond.navigation import ascent_choices
+
+    def pillars(wall_top: int) -> list[Any]:
+        wall = [{"block": "stone", "position": [1.0, float(y), 0.0], "support": True} for y in range(64, wall_top + 1)]
+        air = [{"block": "air", "position": [float(x), float(y), 0.0], "passable": True}
+               for x, low in ((0, 66), (1, wall_top + 1)) for y in range(low, 72)]
+        o = scene("dirt", wall + air, inventory={"wooden_pickaxe": 1, "dirt": 8})
+        return [c for c in ascent_choices(o, STONE) if c.action_kind == "pillar_up"]
+
+    assert [c.params["blocks"] for c in pillars(64)] == [1]  # one block up, then step onto the wall top at y=65
+    assert [c.params["blocks"] for c in pillars(66)] == [3]
+    assert pillars(69) == []  # the top at y=70 is out of the 4-block reach: no pillar onto a dead-end column
