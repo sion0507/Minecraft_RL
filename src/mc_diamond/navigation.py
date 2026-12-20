@@ -210,9 +210,12 @@ def ascent_choices(observation: Observation, goal: Goal) -> list[Candidate]:
                 height = h
                 break
     if not height or material is None:
-        if not (observation.tool or "").endswith("_pickaxe") or not any(
-                cells.get((x + dx, y + 1, z + dz)) and not cells[(x + dx, y + 1, z + dz)].passable for dx, dz in DIRECTIONS):
+        if not any(cells.get((x + dx, y + 1, z + dz)) and not cells[(x + dx, y + 1, z + dz)].passable for dx, dz in DIRECTIONS):
             return []
+        if not (observation.tool or "").endswith("_pickaxe"):
+            # A carried pickaxe is equipped as its own choice: a goal that needs none (logs) would otherwise leave a
+            # shaft too low to pillar with no way out (#20 second benchmark, 325 forced waits).
+            return [c for c in _ready(observation, []) or [] if c.action_kind == "place_or_equip"]
         stop = sorted({"diamond_ore", goal.target} & {"diamond_ore", "iron_ore", "coal_ore"})
         stairs = min(4, (observation.tool_durability or 0) // 4)
         if not stairs:
