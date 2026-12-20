@@ -66,6 +66,8 @@ def policy_candidates(observation: Observation, goal: Goal, *, movement: bool = 
                 max_ticks=min(400, observation.remaining_ticks), source_obs_id=observation.obs_id, stop_rule_id="facility_recovery",
                 description=f"Recover observed {cell.block} before leaving it behind, at most 400 ticks"))
             break
+    offered = {(c.action_kind, str(c.params)) for c in saved.candidates}
+    up = [c for c in up if (c.action_kind, str(c.params)) not in offered]  # one equip, whichever path asked for it
     if not up:
         return saved
     extended = allocate([*saved.candidates, *up])

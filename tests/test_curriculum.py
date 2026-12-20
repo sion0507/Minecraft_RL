@@ -372,7 +372,9 @@ def test_train_resume_rolls_back_the_attempt_but_preserves_its_execution(
     assert summary["phase"] == "completed"
     assert summary["wall_seconds"] > before["wall_seconds"]
     assert summary["wall_time_complete"] is (fault != "abrupt")
-    assert summary["local"] == reference["local"] and summary["full"] == reference["full"]
+    def timeless(phase: dict[str, Any]) -> dict[str, Any]:  # update durations are measured, not reproduced
+        return {**phase, "updates": [{k: v for k, v in u.items() if k != "seconds"} for u in phase["updates"]]}
+    assert timeless(summary["local"]) == timeless(reference["local"]) and timeless(summary["full"]) == timeless(reference["full"])
     accounting = summary["training_decisions"]
     assert accounting["committed"] == 78 and accounting["discarded"] > 0
     assert accounting["physical"] == accounting["committed"] + accounting["discarded"]

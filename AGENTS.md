@@ -30,7 +30,7 @@ See `docs/agents/domain.md`.
 
 ## 설치·실행·검사 명령
 
-현재 doctor·smoke-episode·prepare-world·verify-clock·diagnose-g4·diagnose-initial·pytest·mypy와 Python/Node 패키지 설정을 구현했다. 기본 모의 검사는 configs/pilot.yaml, 기본 실제 Minecraft 검사는 configs/minecraft.yaml을 사용한다. 목재 파일럿 설정은 README.md의 목재 파일럿 절을 따른다. 서버 설치·snapshot 준비는 README.md의 실제 Minecraft 실행 절을 따른다. 아래 나머지 후속 실험 명령은 각 기능 구현 후 사용한다.
+현재 doctor·smoke-episode·prepare-world·verify-clock·diagnose-g4·diagnose-initial·benchmark·budget·freeze-experiment·train·pytest·mypy와 Python/Node 패키지 설정을 구현했다. 기본 모의 검사는 configs/pilot.yaml, 기본 실제 Minecraft 검사는 configs/minecraft.yaml을 사용한다. 목재 파일럿 설정은 README.md의 목재 파일럿 절을 따른다. 서버 설치·snapshot 준비는 README.md의 실제 Minecraft 실행 절을 따른다. 아래 나머지 후속 실험 명령은 각 기능 구현 후 사용한다.
 설치·실행 계약은 `PLAN.md` §14, 검사 도구는 아래 개발 명령을 설정할 때 의존성을 명시한다.
 모든 명령은 저장소 루트에서 실행한다.
 
@@ -48,10 +48,10 @@ uv run mc-diamond smoke-jev --config configs/pilot.yaml
 uv run mc-diamond pilot-wood --config configs/wood_pilot.yaml
 uv run mc-diamond diagnose-g4 --phase pretrain --config configs/g4_pretrain.yaml --output runs/issue-16/pre-g4
 uv run mc-diamond diagnose-initial --groups A,J --config configs/initial_diagnostic.yaml --output runs/issue-16/initial
-uv run mc-diamond benchmark --config configs/experiment.yaml
+uv run mc-diamond benchmark --config configs/experiment.yaml --output runs/issue-20/benchmark
 uv run mc-diamond budget --config configs/experiment.yaml
 uv run mc-diamond freeze-experiment --config configs/experiment.yaml
-uv run mc-diamond train --group B --train-seed 11 --lock configs/experiment_lock.json
+uv run mc-diamond train --config configs/curriculum.yaml --lock configs/experiment_lock.json --output runs/issue-21/main
 uv run mc-diamond compare-checkpoints --lock configs/experiment_lock.json
 uv run mc-diamond evaluate --groups A,B,J,F --task C4 --lock configs/experiment_lock.json
 uv run mc-diamond evaluate --groups A,B --task G4 --lock configs/experiment_lock.json
@@ -97,7 +97,7 @@ uv run mypy .
 - 정지 실패는 먼저 수정한다. 실시간 대안은 본 학습 전 공통 검증·예산 확인 후 적용한다.
 - 복구는 원자 저장한 에피소드 경계로 되돌린다. reset 게임과 중간 ledger를 섞지 않고 폐기 경험·시간·비용을 기록한다.
 - 평가는 예정 슬롯 분모를 유지한다. 서버 오류만 같은 snapshot/RNG로 최대 1회 재시도하고 모든 시도를 기록한다.
-- Jev 총 모델 API 비용은 J/F·진단·실패·재시도 포함 US$10 이내다(2026-11-10 사용자 결정, 이전 US$5). 모든 Jev 요청은 `~/.local/share/mc-diamond/jev_ledger.jsonl`에 남긴다. F의 DeepSeek V4.1 Flash 계획기 요청도 같은 ledger에 남기고 이 US$10 안에서 쓴다(2026-11-17). F 추가 시간/GPU/PC 점유는 별도 산정한다. S 추가 비용·7B 계획 호출·PC 점유도 사전 예산에 포함한다. 기존 180시간 충분성은 실측으로 확인하며 임의 증액하지 않는다. 비밀키는 Git·문서·로그·lock에서 제외한다.
+- Jev 총 모델 API 비용은 J/F·진단·실패·재시도 포함 US$10 이내다(2026-11-10 사용자 결정, 이전 US$5). 모든 Jev 요청은 `~/.local/share/mc-diamond/jev_ledger.jsonl`에 남긴다. F의 DeepSeek V4.1 Flash 계획기 요청도 같은 ledger에 남기고 이 US$10 안에서 쓴다(2026-11-17). F 추가 시간/GPU/PC 점유는 별도 산정한다. S 추가 비용·7B 계획 호출·PC 점유도 사전 예산에 포함한다. 평가 실제 경과 상한과 180 PC시간 예산은 2026-12-20 사용자 결정으로 없앴다(과제 활성 틱 상한·US$10은 유지). 비밀키는 Git·문서·로그·lock에서 제외한다.
 - 외부 코드·프롬프트는 명시적 허용 범위에서만 재사용하고 출처를 기록한다.
 - 로봇 계층 구조는 연구 동기/후속 방향이다. 현재 로컬 7B·고수준 매크로 선택 정책의 결과를 실제 로봇/온디바이스·클라우드 분산·CPU 실시간/특정 로봇 하드웨어 검증으로 주장하지 않는다. 관련 실험은 추가하지 않는다.
 - 미실행·mock 결과를 실제 검증으로 표시하지 않는다. 고정 환경 적응과 새로운 월드 일반화를 구분한다.

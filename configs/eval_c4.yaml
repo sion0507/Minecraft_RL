@@ -1,0 +1,9 @@
+# Final C4 (PLAN §9.3): the training C4 task (36,000 active ticks); J/F select with the same Jev settings.
+# No real-time limit: the user removed evaluation real-time limits on 2026-12-20.
+backend: rpc
+command: [node, bridge/minecraft.js, --task, C4]
+rpc_timeout_seconds: 180.0
+max_decisions: 36000
+goal: {goal_id: c4-diamond, kind: mine_diamond, target: diamond, quantity: 1}
+planner: {backend: local_7b, checkpoint: ../checkpoints/qwen2.5-7b, max_new_tokens: 256}
+jev: {model: typesafe/jev-1.13, mode: sampling, cap_usd: 10.0}

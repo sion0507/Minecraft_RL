@@ -227,3 +227,46 @@ def test_walkable_high_or_diagonal_ore_is_approached_without_cutting() -> None:
         o = scene("dirt", ore, inventory={"stone_pickaxe": 1}, tool="stone_pickaxe", tool_durability=131)
         saved = generate_resource_candidates(o, Goal(goal_id="iron", kind="collect", target="iron_ore", quantity=3))
         assert saved.candidates and all(c.action_kind == "move_observed" for c in saved.candidates), target
+
+
+def test_a_pillar_stops_at_the_lowest_ledge_it_can_step_onto_and_is_not_offered_without_one() -> None:
+    """#20 benchmark: pillar_up climbed its full 4 blocks past a low wall onto a lone column (G3 y 68->72, full C4
+    73->77->81) where no candidate was left: 107/128 local G3 and 527/640 full C4 decisions became forced waits."""
+    from mc_diamond.navigation import ascent_choices
+
+    def pillars(wall_top: int) -> list[Any]:
+        wall = [{"block": "stone", "position": [1.0, float(y), 0.0], "support": True} for y in range(64, wall_top + 1)]
+        air = [{"block": "air", "position": [float(x), float(y), 0.0], "passable": True}
+               for x, low in ((0, 66), (1, wall_top + 1)) for y in range(low, 72)]
+        o = scene("dirt", wall + air, inventory={"wooden_pickaxe": 1, "dirt": 8})
+        return [c for c in ascent_choices(o, STONE) if c.action_kind == "pillar_up"]
+
+    assert [c.params["blocks"] for c in pillars(64)] == [1]  # one block up, then step onto the wall top at y=65
+    assert [c.params["blocks"] for c in pillars(66)] == [3]
+    assert pillars(69) == []  # the top at y=70 is out of the 4-block reach: no pillar onto a dead-end column
+
+
+def test_a_carried_pickaxe_is_equipped_to_cut_stairs_up_when_nothing_else_leads_out() -> None:
+    """#20 second benchmark: a crafted stone pickaxe stayed in the inventory inside a shaft too low to pillar; with no
+    held pickaxe no stair_up was offered and 325 of 640 full C4 decisions were forced waits."""
+    from mc_diamond.navigation import ascent_choices
+    wall = [{"block": "stone", "position": [1.0, float(y), 0.0], "support": True} for y in (64, 65)]
+    air = [{"block": "air", "position": [0.0, float(y), 0.0], "passable": True} for y in range(66, 71)]
+    carried = scene("dirt", wall + air, inventory={"stone_pickaxe": 1, "oak_log": 3}, tool=None, tool_durability=None)
+    equip, = ascent_choices(carried, STONE)
+    assert (equip.action_kind, equip.params) == ("place_or_equip", {"item": "stone_pickaxe"})
+    held = carried.model_copy(update={"tool": "stone_pickaxe", "tool_durability": 131})
+    assert {c.action_kind for c in ascent_choices(held, STONE)} == {"stair_up"}
+    assert ascent_choices(carried.model_copy(update={"inventory": {"oak_log": 3}}), STONE) == []
+
+
+def test_the_ascent_equip_is_not_offered_twice_beside_the_stairs_down_equip() -> None:
+    """#20 third benchmark: G2 searched for iron with the pickaxe carried; the stairs-down equip and the ascent equip
+    were the same choice and the duplicate stopped the episode as a contract error, three times on the same seed."""
+    from mc_diamond.episode import policy_candidates
+    iron = Goal(goal_id="iron", kind="collect", target="iron_ore", quantity=3)
+    wall = [{"block": "stone", "position": [1.0, float(y), 0.0], "support": True} for y in (64, 65)]
+    air = [{"block": "air", "position": [0.0, float(y), 0.0], "passable": True} for y in range(66, 71)]
+    o = scene("dirt", wall + air, inventory={"stone_pickaxe": 1, "dirt": 1}, tool="dirt", tool_durability=None)
+    saved = policy_candidates(o, iron, macros=True)
+    assert [c.params for c in saved.candidates if c.action_kind == "place_or_equip"] == [{"item": "stone_pickaxe"}]

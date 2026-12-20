@@ -1,5 +1,26 @@
 # 실행 기록
 
+## 2026-12-20 — #20 [T19] 처리량·예산·experiment lock 완료, #21 본 학습은 사용자 지시로 보류
+
+- **구현:** `benchmark`, `budget`, `freeze-experiment`, `train --lock`. 규칙은 DECISIONS 2026-12-20 절을 따른다. 실제 backend는 step 영수증 없이 trace로 집계한다.
+- **시계 재인증:** Ubuntu가 Java를 21.0.13.1로 자동 갱신해 첫 정보 감사가 `pause_verified=false`로 실패했다. `verify-clock`은 63/63 통과했고 새 fingerprint는 `1229e67b…`이다(`runs/issue-20/verify-clock.jsonl`).
+- **실제 benchmark 4회.** 앞의 3회는 결함을 찾았고, 매번 고친 뒤 정보 감사를 다시 통과했다.
+  1. `benchmark-pillar-trap`: pillar가 낮은 벽을 넘어 디딜 곳 없는 기둥 위로 올라갔다. full C4 527/640, G2·G3 결정의 60–90%가 후보 0개 대기였고 full actor 전이는 0이었다 → pillar는 가장 낮은 디딤 턱까지만(`00b74cd`).
+  2. `benchmark-shaft-trap`: 들고 있지 않은 곡괭이 때문에 좁은 수갱에서 계단 오르기가 없었다. full C4 325/640이 0후보였고 actor 전이는 55였다 → 장착 후보를 별도로 낸다(`81bdcc1`).
+  3. `benchmark-duplicate-equip`: 2차 수정의 장착 후보가 중복돼 G2에서 계약 오류가 3회 났다 → 하나만 낸다(`98be2c1`). 이후 세 benchmark의 결정 상태 6,663개를 재생해 예외가 0개임을 확인했다.
+  4. `benchmark`(최종, 4.88시간): 결정 1,152개 중 0후보 0개, 다중 후보 2,027/2,359 상태. full 워밍업 뒤 actor 전이 384/384이고 update 4회 모두 Choice가 바뀌었다. 워밍업 동안 Choice는 그대로, full critic은 바뀌었고 local critic은 그대로였다. 진단 `proceed`(G1 성공, G2·G3·C4 실패). GPU 최고 10.5GB.
+- **예산(`runs/issue-20/budget.json`):**
+  - 학습 54.0시간: local 497결정/시간, full PPO 629결정/시간, 워밍업 0.41시간. 실패율로 배정될 local 6,000결정은 가장 느린 G1(9.4초/결정)로 잡았다.
+  - local 종료 진단 8.0시간.
+  - 평가 1회 추정: C4 A/B 1.59, J 1.05, F 1.06, S 0.98, G4 0.62시간(연결 C4 1회 5,724초·661결정·계획 68회를 한도까지 늘린 값).
+  - 계획: core·checkpoint 3, 평가 포함 약 120시간. 시간 상한은 2026-12-20 사용자 결정으로 없다.
+  - Jev+F 예상 US$2.62(20% 여유 포함), 남은 상한 US$9.79.
+- **lock:** `configs/experiment_lock.json`(sha256 `e4649f9e…`). 코드 tree, 과제 설정, NanoJev manifest, snapshot, 새 시계 인증서, 평가 설정(core, 시드 21001–21005·21101–21103·checkpoint 17001–17003), Jev/F 설정, 규칙 hash, 정보 감사, 미검증 질문을 고정했다. `verify_lock`이 통과한다. 비밀값은 없다.
+- **검사:** pytest 405 passed, strict mypy 66파일, diff 검사 통과.
+- **관찰(수정하지 않음):** 최종 G2 학습 에피소드는 돌 곡괭이 내구도를 25결정 만에 128/131 썼다. 남은 3은 철광석 채굴용으로 남겨두는 규칙이라 더 파지 못했고, 좁은 공간에서 두 칸을 오가는 단일 후보 결정이 96/128 나왔다. 정책 선택의 결과라 학습 대상으로 두고, 본 학습에서 단일·0후보 비율을 지켜본다.
+- **미실행:** 본 학습(#21)은 사용자 지시("본 학습 전까지만, 본 학습은 일단 보류")로 시작하지 않았다. 시작 명령은 `uv run --extra model mc-diamond train --config configs/curriculum.yaml --lock configs/experiment_lock.json --output runs/issue-21/main`이다. 코드, 과제 설정, snapshot, 인증서가 바뀌면 lock이 거부한다. 그 사이 Java가 다시 자동 갱신되면 재인증과 새 lock이 필요하다.
+- **남은 #20 범위:** `evaluate`의 A/B/J/F 실제 연결은 #22/#23에서 한다. 평가 시간은 군별 실측이 아니라 연결 C4 1회에서 늘린 추정이다.
+
 ## 2026-11-25 — #19 리뷰 수정 및 통합 검증
 
 - 불안정한 full 중간·종료 전이를 모의 CLI에서 재현하고 후보 확정을 막았다. 정상 과제 종료와 유효 운영 절단을 각각 검사했다. 워밍업 모드 전환을 학습기와 복구 코드가 공유한다.

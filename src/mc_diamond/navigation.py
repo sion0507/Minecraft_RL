@@ -192,17 +192,30 @@ def ascent_choices(observation: Observation, goal: Goal) -> list[Candidate]:
     if not any(cells.get((x + dx, y + h, z + dz)) and cells[(x + dx, y + h, z + dz)].support
                for dx, dz in DIRECTIONS for h in (0, 1)) and not any(p[1] > y for p in observation.cut_entrances):
         return []
+    def clear(point: tuple[int, int, int]) -> bool:
+        cell = cells.get(point)
+        return bool(cell and cell.passable and not cell.hazard)
+
+    def ledge(h: int) -> bool:
+        """A standable neighbour at the pillar top: without one the column is a dead end (#20 benchmark)."""
+        return any((floor := cells.get((x + dx, y + h - 1, z + dz))) is not None and floor.support and not floor.hazard
+                   and clear((x + dx, y + h, z + dz)) and clear((x + dx, y + h + 1, z + dz)) for dx, dz in DIRECTIONS)
+
     height = 0
     if material:
         for h in range(1, min(4, material[2]) + 1):
-            cell = cells.get((x, y + h + 1, z))
-            if not cell or not cell.passable or cell.hazard:
+            if not clear((x, y + h + 1, z)):
                 break
-            height = h
+            if ledge(h):  # the lowest ledge, never past it
+                height = h
+                break
     if not height or material is None:
-        if not (observation.tool or "").endswith("_pickaxe") or not any(
-                cells.get((x + dx, y + 1, z + dz)) and not cells[(x + dx, y + 1, z + dz)].passable for dx, dz in DIRECTIONS):
+        if not any(cells.get((x + dx, y + 1, z + dz)) and not cells[(x + dx, y + 1, z + dz)].passable for dx, dz in DIRECTIONS):
             return []
+        if not (observation.tool or "").endswith("_pickaxe"):
+            # A carried pickaxe is equipped as its own choice: a goal that needs none (logs) would otherwise leave a
+            # shaft too low to pillar with no way out (#20 second benchmark, 325 forced waits).
+            return [c for c in _ready(observation, []) or [] if c.action_kind == "place_or_equip"]
         stop = sorted({"diamond_ore", goal.target} & {"diamond_ore", "iron_ore", "coal_ore"})
         stairs = min(4, (observation.tool_durability or 0) // 4)
         if not stairs:

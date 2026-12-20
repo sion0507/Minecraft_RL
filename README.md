@@ -215,7 +215,7 @@ PYTHONFAULTHANDLER=1 uv run --extra model mc-diamond pilot-wood --config configs
 
 ## 본 학습 커리큘럼 (#18 / T17)
 
-`train`은 local 블록 배분 → local 종료 연결 진단 → full 학습을 한 번에 실행합니다. 지금은 **모의(mock) 과제만** 실행합니다. 실제 과제(`configs/curriculum.yaml`)는 experiment lock(#20)이 생길 때까지 거절하고, 정식 본 학습은 #21입니다.
+`train`은 local 블록 배분 → local 종료 연결 진단 → full 학습을 한 번에 실행합니다. 모의 과제는 그대로 실행하고, 실제 과제는 #20 benchmark 또는 일치하는 experiment lock(`--lock`)에서만 실행합니다. 정식 본 학습은 #21입니다.
 
 ```bash
 uv run --extra model mc-diamond train --config <모의 커리큘럼.yaml> --output runs/<새 폴더>
@@ -229,6 +229,19 @@ uv run --extra model mc-diamond train --config <같은 모의 커리큘럼.yaml>
 - **full:** 첫 2 rollout(256결정)은 full critic만 학습하고 나머지 14,744결정에서 actor를 학습합니다.
 - **복구 (#19):** `--resume`은 `recovery.pt`의 마지막 확정 경계에서 새 attempt ID로 과제를 reset합니다. 같은 모델·설정·fixture를 사용합니다. 모의 백엔드는 RPC 응답 전에 결정·틱 영수증을 `attempts/*.steps.jsonl`에 남깁니다. `summary.json`은 응답이 유실된 시도도 이 영수증으로 집계합니다. 중단이나 기록 손상으로 시간·실행 결과를 확인할 수 없으면 각각 `wall_time_complete`와 `training_decisions.complete`가 `false`입니다.
 - **성능 비교용 actor:** `summary.json`의 `checkpoint_candidates`가 local 종료, full 중간, full 종료의 확정 파일·SHA-256·attempt ID를 가리킵니다. 기본 결정 수는 15,000 / 7,500 / 15,000입니다. `checkpoint_history`에는 폐기된 후보도 남습니다. `initial`/`local`/`final.safetensors`도 출력합니다.
+
+## 처리량·예산·experiment lock (#20 / T19)
+
+```bash
+uv run --extra model mc-diamond benchmark --config configs/experiment.yaml --output runs/issue-20/benchmark
+uv run mc-diamond budget --config configs/experiment.yaml            # runs/issue-20/budget.json, exit 1 = 부족
+uv run mc-diamond freeze-experiment --config configs/experiment.yaml # configs/experiment_lock.json (덮어쓰기 없음)
+uv run --extra model mc-diamond train --config configs/curriculum.yaml --lock configs/experiment_lock.json --output runs/issue-21/main
+```
+
+- **benchmark:** 본 학습 코드로 실제 과제를 작게 돕니다(`configs/benchmark.yaml`). local 과제마다 128결정, local 종료 G1–G3·C4 각 1회, full 워밍업 256+rollout·update 3회입니다. 결과는 본 학습에 쓰지 않습니다.
+- **budget:** PLAN §11.2 식으로 학습 시간을 추정하고, 평가는 측정한 C4 1회·G4 속도를 한도까지 늘려 20% 여유를 붙입니다. 축소 사다리 (core, checkpoint 3) → (core, 2) → (reduced, 2) 중 시간·Jev 비용이 맞는 첫 단계를 고릅니다. 세부 규칙은 DECISIONS 2026-12-20 절입니다.
+- **lock:** 코드·과제 설정·모델 manifest·snapshot·시계 인증서를 `train --lock`이 매번 다시 확인합니다. 하나라도 바뀌면 거부합니다. 평가 설정·난수·예산·정보 감사·미검증 질문도 함께 고정합니다.
 
 ## 실제 Minecraft 실행
 

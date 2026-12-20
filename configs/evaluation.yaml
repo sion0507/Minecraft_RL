@@ -1,0 +1,12 @@
+# Final evaluation slots (PLAN §9.3-9.5), fixed before training results by freeze-experiment (#20).
+# scale follows the budget's ladder choice (time is not limited since 2026-12-20; only the Jev cap can reduce it). Per-group actual wiring of A/B/J/F is #22/#23.
+episodes:
+  C4: eval_c4.yaml
+  G4: eval_g4.yaml
+scale: core
+evaluation_seeds: [21001, 21002, 21003, 21004, 21005]
+g4_seeds: [21101, 21102, 21103]
+fixed_seed: 0
+jev_mode: sampling
+budget_usd: 10.0
+jev_ledger: ~/.local/share/mc-diamond/jev_ledger.jsonl
