@@ -258,3 +258,15 @@ def test_a_carried_pickaxe_is_equipped_to_cut_stairs_up_when_nothing_else_leads_
     held = carried.model_copy(update={"tool": "stone_pickaxe", "tool_durability": 131})
     assert {c.action_kind for c in ascent_choices(held, STONE)} == {"stair_up"}
     assert ascent_choices(carried.model_copy(update={"inventory": {"oak_log": 3}}), STONE) == []
+
+
+def test_the_ascent_equip_is_not_offered_twice_beside_the_stairs_down_equip() -> None:
+    """#20 third benchmark: G2 searched for iron with the pickaxe carried; the stairs-down equip and the ascent equip
+    were the same choice and the duplicate stopped the episode as a contract error, three times on the same seed."""
+    from mc_diamond.episode import policy_candidates
+    iron = Goal(goal_id="iron", kind="collect", target="iron_ore", quantity=3)
+    wall = [{"block": "stone", "position": [1.0, float(y), 0.0], "support": True} for y in (64, 65)]
+    air = [{"block": "air", "position": [0.0, float(y), 0.0], "passable": True} for y in range(66, 71)]
+    o = scene("dirt", wall + air, inventory={"stone_pickaxe": 1, "dirt": 1}, tool="dirt", tool_durability=None)
+    saved = policy_candidates(o, iron, macros=True)
+    assert [c.params for c in saved.candidates if c.action_kind == "place_or_equip"] == [{"item": "stone_pickaxe"}]
