@@ -1,0 +1,537 @@
+{
+ "created_at": 1797755353.3600843,
+ "git_head": "98be2c1c75c7d7606a82c079cebd78314e5ecde8",
+ "group": "B",
+ "train_seed": 11,
+ "curriculum": "/home/sion/Documents/projects/RL_projects/Minecraft_learning/configs/curriculum.yaml",
+ "state": {
+  "code_sha256": "bfbffb1bafa05df1840052c18fc7b91560024250ac9d42f6c6f43fa473c662ff",
+  "curriculum_sha256": "5faa8159bac5950cc23aac0ca83eb1e2ae91818cdf3717efa323f285d729c981",
+  "tasks_sha256": {
+   "C4": "ea832264212893f8072e9f8f88ac56519701baed51d3972be522d5d7543b51d3",
+   "G1": "527a13978fd4a3649d7b73f3c88973bf901216b6ffbb360e98a8b760278c582c",
+   "G2": "c915c0be81e599308c3ebf2d09db60432282175471c56e8522cd8f921835db39",
+   "G3": "9bb411793e54a24f51667d366bcfc78aa838a6d6fb527057faa52ccdf3d176b7",
+   "G4": "2acf56bd6d76b5a0775d7091eb9b06fc979eee79e9c0744e20954b993a4c9963"
+  },
+  "nanojev_manifest_sha256": "0337cb913df8e0438d0507ecdda9bf0c942a1364802c98a7620695b2153799c3",
+  "planner": {
+   "backend": "local_7b",
+   "model": "Qwen/Qwen2.5-7B-Instruct",
+   "version": "a09a35458c702b33eeacc393d103063234e8bc28",
+   "max_new_tokens": 256
+  },
+  "snapshots_sha256": {
+   "C4": "7e3a944c91113bb92f011ca580f2cdb6ca1a873160f4786b8ed9659b444727b6",
+   "G1": "72734522fb22eb506c72dd1fbd2df560cc2f4192ebf16d3047dd2bae77f64d89",
+   "G2": "ff6caf2cdde604402a430ab55d088e5720897bd874531e873f7a8b13df2b1646",
+   "G3": "0808b91f2b7813a3c3666a3f49fcaba10e256e05f8822c05a8198e610da993c3",
+   "G4": "7f82e4b3e1f489fed4241c3f4a6bf00de6861df1d25cdd2238676849bbf1fd97"
+  },
+  "clock_certificate": {
+   "fingerprint": "1229e67bf54ffd2e098dfd311d5285904b1dec922947b434a76d1d603ae69041",
+   "trials": 63,
+   "pause_verified": true
+  }
+ },
+ "rules_sha256": {
+  "input": "8d821bad9d92849af0165e137fe80504a0908dd3888bcce699e7535faf41aed8",
+  "planner_prompt": "8b601394fb6ab0ffa78fe55b32bcf7d10d1b015c059d94c29a58fab53798737f",
+  "knowledge": "645f15f99dc9e25728bc59ce78060b92794d3e6fc8d69e8d467d98a771a32ac8",
+  "s_rule_selector": "7a0f00e8b49c67594a7ef3e0e2a4f55a6b95d09407383b8af388afd87d8ddcf6"
+ },
+ "planner_decision": "Public Qwen2.5-7B-Instruct 4-bit for A/B/J/S, unchanged; no planner training (PLAN 5.6 condition 3 unmet, #17)",
+ "initial_actor": "Public C-Tianyu/NanoJev unified-games-v1 heads, no BC, the same for A and B",
+ "evaluation": {
+  "config": "/home/sion/Documents/projects/RL_projects/Minecraft_learning/configs/evaluation.yaml",
+  "sha256": "8fc63f12f26e9dcc3e34771aac35b4fb21a996c4344b18b8653b52f7573e9c3c",
+  "episodes": {
+   "C4": "eval_c4.yaml",
+   "G4": "eval_g4.yaml"
+  },
+  "scale": "core",
+  "evaluation_seeds": [
+   21001,
+   21002,
+   21003,
+   21004,
+   21005
+  ],
+  "g4_seeds": [
+   21101,
+   21102,
+   21103
+  ],
+  "fixed_seed": 0,
+  "jev_available": true,
+  "f_planner_available": true,
+  "jev_mode": "sampling",
+  "budget_usd": 10.0,
+  "jev_spent_usd": 0.0,
+  "jev_ledger": "~/.local/share/mc-diamond/jev_ledger.jsonl",
+  "mock_cost_per_decision_usd": 0.0,
+  "checkpoint_candidates": 3,
+  "episodes_sha256": {
+   "C4": "68d03574f879d478e4883234d1dcb9780498d6e3ba95af7768677456f9c6b586",
+   "G4": "591030f6e6e1c9db52583443a95380d0f4797987fe58ac424b43ce0d8e93ac36"
+  },
+  "checkpoint_seeds": [
+   17001,
+   17002,
+   17003
+  ]
+ },
+ "jev": {
+  "model": "typesafe/jev-1.13",
+  "mode": "sampling",
+  "seed": 11,
+  "cap_usd": 10.0,
+  "reserve_usd": 0.0,
+  "max_call_usd": 0.001,
+  "timeout_seconds": 60.0,
+  "network_attempts": 3
+ },
+ "f_planner": {
+  "backend": "deepseek",
+  "model": "deepseek/deepseek-v4.1-flash-1017",
+  "version": "1017",
+  "reasoning": false,
+  "max_new_tokens": 256,
+  "timeout_seconds": 60.0
+ },
+ "planner_weights_manifest_sha256": "c193247755405507b7e4d12764cdfda80c0b854f18a010e73e8160b2cb3c77c0",
+ "budget": {
+  "path": "/home/sion/Documents/projects/RL_projects/Minecraft_learning/runs/issue-20/budget.json",
+  "sha256": "66d06febeeca660bfdf1fb791cbc195cdef39993f19be6962b7a8cce00577eeb",
+  "training_hours": 54.02898666547376,
+  "chosen": {
+   "scale": "core",
+   "checkpoints": 3,
+   "c4_runs_per_group": 5,
+   "hours": 120.45771133026795,
+   "final_hours": 41.23548169071906,
+   "usd": 2.6203980358601253,
+   "fits": true
+  },
+  "pc_hours_available": null,
+  "api": {
+   "jev_requests": 438,
+   "jev_usd_per_request": 0.0002966259589041096,
+   "f_planner_requests": 99,
+   "f_planner_usd_per_request": 0.0006557865927272728,
+   "per_run_usd": {
+    "J": 0.19606975883561648,
+    "F": 0.240663247141071
+   },
+   "spent_usd": 0.21016252668,
+   "cap_usd": 10.0
+  }
+ },
+ "benchmark_summary_sha256": "9d8ac99da6880c8cd80576568f6256decd7fa2191665c6daffff521b02e4d340",
+ "information_audit": {
+  "path": "/home/sion/Documents/projects/RL_projects/Minecraft_learning/runs/issue-20/audit-information.jsonl",
+  "sha256": "5aade957d371bd09aef119f82c76947d20f2445fd7ab4735fddd2e39862420a8",
+  "summary": {
+   "information_verified": true,
+   "scope": [
+    "observation",
+    "move_observed",
+    "move_observed_steps",
+    "mine_visible_cluster",
+    "place_or_equip",
+    "wait20",
+    "wait100",
+    "wait200",
+    "drop_pickup",
+    "independent_drop_wait",
+    "zero_candidates",
+    "craft_batch",
+    "facility_place",
+    "furnace_load",
+    "furnace_collect",
+    "iron_mining",
+    "diamond_mining",
+    "stair_down",
+    "stair_exposure",
+    "stair_iron_exposure",
+    "tunnel",
+    "tunnel_exposure",
+    "tunnel_iron_exposure",
+    "ascent_pillar",
+    "ascent_ledge",
+    "ascent_stair",
+    "safe_drop",
+    "recover_table",
+    "unsafe_cut"
+   ],
+   "hidden_hazard_peek": false,
+   "trials": [
+    {
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "bb8f64bdde5d5b7bfa609cc0b3abe5bf5ac03a883fdb47fea88b9184d3a7edfb",
+     "map_cells": 18357,
+     "candidate_count": 8
+    },
+    {
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "bb8f64bdde5d5b7bfa609cc0b3abe5bf5ac03a883fdb47fea88b9184d3a7edfb",
+     "map_cells": 18357,
+     "candidate_count": 8
+    },
+    {
+     "exposed": true,
+     "variant": "ore",
+     "input_sha256": "d7a6d681ab989889da89281fce65dfdc3c9a0c17f25f758aeb9f1b65c50ef968",
+     "map_cells": 18842,
+     "candidate_count": 9
+    },
+    {
+     "exposed": true,
+     "variant": "lava",
+     "input_sha256": "4ce0c18985634814c5569aa000ef61acefbe6848449148ac36af21b9da07f8b0",
+     "map_cells": 18842,
+     "candidate_count": 8
+    },
+    {
+     "scope": "wood",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "e6305e034434a75bf35cf833ff83a2c3eec92e0abe76de23d060d71fceaf4fbf",
+     "candidate_count": 2,
+     "actual_ticks": 156
+    },
+    {
+     "scope": "wood",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "e6305e034434a75bf35cf833ff83a2c3eec92e0abe76de23d060d71fceaf4fbf",
+     "candidate_count": 2,
+     "actual_ticks": 156
+    },
+    {
+     "scope": "wood_tool",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "407c473ac1dc1c6a8447e923a4d93dff0a7153a191c11b01e551756679b824b5",
+     "steps": 1,
+     "actual_ticks": 1
+    },
+    {
+     "scope": "wood_tool",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "407c473ac1dc1c6a8447e923a4d93dff0a7153a191c11b01e551756679b824b5",
+     "steps": 1,
+     "actual_ticks": 1
+    },
+    {
+     "scope": "wood_drop",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "4cf665411ae90eee8efd89e32e52e9c8f724d0b4d28bfb7a2d31e12fbce8f25d",
+     "steps": 2,
+     "actual_ticks": 40
+    },
+    {
+     "scope": "wood_drop",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "4cf665411ae90eee8efd89e32e52e9c8f724d0b4d28bfb7a2d31e12fbce8f25d",
+     "steps": 2,
+     "actual_ticks": 40
+    },
+    {
+     "scope": "empty",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "faa7c04315cf05dfa9c8188b3d97ecd3bc97c7a912222aad7036ea7a7437e852",
+     "steps": 1,
+     "actual_ticks": 20
+    },
+    {
+     "scope": "empty",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "faa7c04315cf05dfa9c8188b3d97ecd3bc97c7a912222aad7036ea7a7437e852",
+     "steps": 1,
+     "actual_ticks": 20
+    },
+    {
+     "scope": "wait20",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "faa7c04315cf05dfa9c8188b3d97ecd3bc97c7a912222aad7036ea7a7437e852",
+     "steps": 1,
+     "actual_ticks": 20
+    },
+    {
+     "scope": "wait20",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "faa7c04315cf05dfa9c8188b3d97ecd3bc97c7a912222aad7036ea7a7437e852",
+     "steps": 1,
+     "actual_ticks": 20
+    },
+    {
+     "scope": "wait100",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "9b56c0eb7987bca92b7a7393019e80d1568e40fe4cbfb488d3be30cacb1ab6c4",
+     "steps": 1,
+     "actual_ticks": 100
+    },
+    {
+     "scope": "wait100",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "9b56c0eb7987bca92b7a7393019e80d1568e40fe4cbfb488d3be30cacb1ab6c4",
+     "steps": 1,
+     "actual_ticks": 100
+    },
+    {
+     "scope": "wait200",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "7654952a0521d91c61628cf7b0f36e8eb92479f8f8950641ef242e32c8a2a3ed",
+     "steps": 1,
+     "actual_ticks": 200
+    },
+    {
+     "scope": "wait200",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "7654952a0521d91c61628cf7b0f36e8eb92479f8f8950641ef242e32c8a2a3ed",
+     "steps": 1,
+     "actual_ticks": 200
+    },
+    {
+     "scope": "production_craft",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "3968e706891ccd4088d94f88e9dd697ee3dc8f429bdac46bff175be076640a2e",
+     "steps": 1,
+     "actual_ticks": 1
+    },
+    {
+     "scope": "production_craft",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "3968e706891ccd4088d94f88e9dd697ee3dc8f429bdac46bff175be076640a2e",
+     "steps": 1,
+     "actual_ticks": 1
+    },
+    {
+     "scope": "production_place",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "20d0049b66d86c5c22779fe85533e67d923368f8d1b7ca20dbd25e7c25ec0a2b",
+     "steps": 1,
+     "actual_ticks": 2
+    },
+    {
+     "scope": "production_place",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "20d0049b66d86c5c22779fe85533e67d923368f8d1b7ca20dbd25e7c25ec0a2b",
+     "steps": 1,
+     "actual_ticks": 2
+    },
+    {
+     "scope": "production_furnace",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "c7a5ce777dd271ea1aa81cc5e6ac5271be2898be90ce4b2d072444bd189cc19d",
+     "steps": 3,
+     "actual_ticks": 205
+    },
+    {
+     "scope": "production_furnace",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "c7a5ce777dd271ea1aa81cc5e6ac5271be2898be90ce4b2d072444bd189cc19d",
+     "steps": 3,
+     "actual_ticks": 205
+    },
+    {
+     "scope": "iron",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "55a12447eb1570f616c28557a4572b5ad48c36c78d47f0c9811d882c821b6dae",
+     "steps": 1,
+     "actual_ticks": 58
+    },
+    {
+     "scope": "iron",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "55a12447eb1570f616c28557a4572b5ad48c36c78d47f0c9811d882c821b6dae",
+     "steps": 1,
+     "actual_ticks": 58
+    },
+    {
+     "scope": "diamond",
+     "exposed": false,
+     "variant": "ore",
+     "input_sha256": "7f4708178c177c0a11206034ba915d5cbaa32177ca62d4d7ba035374a358fd20",
+     "steps": 1,
+     "actual_ticks": 50
+    },
+    {
+     "scope": "diamond",
+     "exposed": false,
+     "variant": "lava",
+     "input_sha256": "7f4708178c177c0a11206034ba915d5cbaa32177ca62d4d7ba035374a358fd20",
+     "steps": 1,
+     "actual_ticks": 50
+    },
+    {
+     "scope": "steps",
+     "exposed": false,
+     "steps": 2,
+     "actual_ticks": [
+      23,
+      18
+     ],
+     "input_sha256": "794494f7430e3c06fce4c47492a2715db42b9d9ae86d7df0da5e186423fb0a36"
+    },
+    {
+     "scope": "stair",
+     "exposed": false,
+     "steps": 1,
+     "actual_ticks": 145,
+     "input_sha256": "67410366adc7ec3f1ebe90a7734bb69ed03baf7a8476be184dc22e6bb6de7384"
+    },
+    {
+     "scope": "stair_exposed",
+     "height": 2,
+     "exposed": true,
+     "steps": 2,
+     "stop_ticks": 18,
+     "input_sha256": "d07c7381b5efdc22df07f94d7d6235a108e767aed7f104beb9324bebb1ed759f"
+    },
+    {
+     "scope": "stair_iron",
+     "height": 2,
+     "exposed": true,
+     "steps": 2,
+     "stop_ticks": 18,
+     "input_sha256": "d67d615a5918f28b7da4a9cb7b1c3706603c177b1c1a9d38c4d0d49f77aab725"
+    },
+    {
+     "scope": "tunnel",
+     "height": 2,
+     "exposed": true,
+     "steps": 2,
+     "stop_ticks": 18,
+     "input_sha256": "9f71d0d2f7f4195f6db54e426b85aaa4fbd1087ca9453fd549443e9e04f15ce4"
+    },
+    {
+     "scope": "tunnel",
+     "height": 3,
+     "exposed": true,
+     "steps": 2,
+     "stop_ticks": 27,
+     "input_sha256": "6d5d8823a0b4c905df3d5f3b4bd7bcf12092520015d2ef691679750d41241b68"
+    },
+    {
+     "scope": "tunnel_iron",
+     "height": 2,
+     "exposed": true,
+     "steps": 2,
+     "stop_ticks": 18,
+     "input_sha256": "6a34baa120f60d87b4703d5e989ba70d69b84e7c089ba228d562183955826770"
+    },
+    {
+     "scope": "ascent_pillar",
+     "variant": "ore",
+     "actual_ticks": 40,
+     "input_sha256": "19f0e8614490d8fcae11ebaca7ff8a93b5d4ecc64f4830ab6772caffcc388eab"
+    },
+    {
+     "scope": "ascent_pillar",
+     "variant": "lava",
+     "actual_ticks": 40,
+     "input_sha256": "19f0e8614490d8fcae11ebaca7ff8a93b5d4ecc64f4830ab6772caffcc388eab"
+    },
+    {
+     "scope": "ascent_ledge",
+     "variant": "ore",
+     "actual_ticks": 27,
+     "input_sha256": "23d8bdc64bb482d0613de4889cd2f4d19f7b978fcc0910a0a2fdc0ba131b29b3"
+    },
+    {
+     "scope": "ascent_ledge",
+     "variant": "lava",
+     "actual_ticks": 27,
+     "input_sha256": "23d8bdc64bb482d0613de4889cd2f4d19f7b978fcc0910a0a2fdc0ba131b29b3"
+    },
+    {
+     "scope": "ascent_stair",
+     "variant": "ore",
+     "actual_ticks": 79,
+     "input_sha256": "8ae61cd6c017e5dad0998345995b964c80d7522901cd868c39546bcee2f1a2c8"
+    },
+    {
+     "scope": "ascent_stair",
+     "variant": "lava",
+     "actual_ticks": 79,
+     "input_sha256": "8ae61cd6c017e5dad0998345995b964c80d7522901cd868c39546bcee2f1a2c8"
+    },
+    {
+     "scope": "safe_drop",
+     "variant": "ore",
+     "actual_ticks": 21,
+     "input_sha256": "3fa822f87c7f168908500c26cc9a0feed48510649c5c865a1ca9de4bff4f654f"
+    },
+    {
+     "scope": "safe_drop",
+     "variant": "lava",
+     "actual_ticks": 21,
+     "input_sha256": "3fa822f87c7f168908500c26cc9a0feed48510649c5c865a1ca9de4bff4f654f"
+    },
+    {
+     "scope": "recover_table",
+     "variant": "ore",
+     "actual_ticks": 110,
+     "input_sha256": "d79886f5d2ba9ec93b83a2f39d28e5024e774a5062940b98a11b2a01336078ea"
+    },
+    {
+     "scope": "recover_table",
+     "variant": "lava",
+     "actual_ticks": 110,
+     "input_sha256": "d79886f5d2ba9ec93b83a2f39d28e5024e774a5062940b98a11b2a01336078ea"
+    },
+    {
+     "scope": "unsafe_cut",
+     "variant": "ore",
+     "actual_ticks": 1,
+     "input_sha256": "c6f80ead50fdafe47d4532b0c25643b694f5c757f613d07a7094f62b145c91a9"
+    },
+    {
+     "scope": "unsafe_cut",
+     "variant": "lava",
+     "actual_ticks": 1,
+     "input_sha256": "c6f80ead50fdafe47d4532b0c25643b694f5c757f613d07a7094f62b145c91a9"
+    }
+   ],
+   "error": null,
+   "wall_seconds": 989.718222716001
+  }
+ },
+ "documents_sha256": {
+  "PLAN.md": "85315d4a10c9f7be928ecdc51608a5e7e015698ce1939816e26d4d1a6e63eddc",
+  "PRD.md": "7d955e37c59590e9f9848900d232c5b4863f67576837d7d37b0a68a9ece91c13",
+  "DECISIONS.md": "655f20d9efb7b62063f5b48d28d8bc89a56e79cc89a0df8e6ef7ff93a40a8dcd",
+  "AGENTS.md": "d47b29c7f2592e046d671009b93337cde332263386c8acd7462d67eb2b645c18"
+ },
+ "unverified": [
+  "Generalisation to other worlds: one fixed world (seed -5755571633112603064) only",
+  "C4/G4 run times beyond the one measured C4 connection run are extrapolated, not measured per group",
+  "F (DeepSeek V4.1 Flash) on full C4 runs: only the planner latency/cost of #17 and one smoke request are measured",
+  "Provider routing of Jev and DeepSeek is not pinned; differences between providers are a limitation",
+  "Real backend step receipts are not journalled: a lost reply leaves the attempt's work marked incomplete",
+  "Robot, on-device, cloud-split or CPU real-time claims are out of scope"
+ ]
+}
